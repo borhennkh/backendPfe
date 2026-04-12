@@ -46,13 +46,11 @@ services:
       DB_NAME: ${DB_NAME:-kidsdb}
       PORT: 3000
       CORS_ORIGINS: "*"
-      DEVICE_JWT_SECRET: ${DEVICE_JWT_SECRET:-change-me-to-a-random-secret-at-least-32-chars!!}
+      DEVICE_JWT_SECRET: ${DEVICE_JWT_SECRET:-change-me-to-a-random-secret-at-least-32-chars}
       DEVICE_ACCESS_TOKEN_TTL: 15m
       DEVICE_REFRESH_TOKEN_TTL: 30d
-      # Backend fetches JWKS from Keycloak using the internal Docker service name.
-      # ISSUER must match the `iss` in tokens — tokens are issued via MACHINE_IP from phones.
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/kids-app/protocol/openid-connect/certs
-      KEYCLOAK_ISSUER: http://${MACHINE_IP}:8080/realms/kids-app
+      KEYCLOAK_ISSUER: http://${machine_ip}:8080/realms/kids-app
       JWT_AUDIENCE: account
     ports:
       - "3000:3000"
