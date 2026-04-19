@@ -1,0 +1,48 @@
+{
+  "set_name": "Jar Wizard",
+  "theme": "Facing Fear",
+  "value_tags": ["courage", "self-belief", "imagination"],
+  "scene_count": 5,
+  "species_compatibility": {
+    "allowed": ["Night Hag"],
+    "disallowed": []
+  },
+  "character_count_range": {
+    "min": 1,
+    "max": 2
+  },
+  "folder_path": "assets/scene_sets/jar_wizard/",
+  "is_active": true,
+  "scenes": [
+    {
+      "scene_order": 1,
+      "image_filename": "scene_1.jpg",
+      "setting_type": "A glowing dream world with floating islands and soft clouds",
+      "narrative_anchor": "A child explores a beautiful dream as a shadowy Jar Wizard quietly appears in the distance."
+    },
+    {
+      "scene_order": 2,
+      "image_filename": "scene_2.jpg",
+      "setting_type": "Inside a vibrant dream filled with magical creatures and light",
+      "narrative_anchor": "The Jar Wizard captures a piece of the dream and seals it inside one of his glowing jars."
+    },
+    {
+      "scene_order": 3,
+      "image_filename": "scene_3.jpg",
+      "setting_type": "A distorted nightmare version of the dream world",
+      "narrative_anchor": "The dream collapses into a nightmare as the child realizes something is wrong."
+    },
+    {
+      "scene_order": 4,
+      "image_filename": "scene_4.jpg",
+      "setting_type": "A shifting dream space split between light and darkness",
+      "narrative_anchor": "The child turns away from the Jar Wizard and continues dreaming, refusing to fear him."
+    },
+    {
+      "scene_order": 5,
+      "image_filename": "scene_5.jpg",
+      "setting_type": "A calm night sky filled with glowing dream fragments",
+      "narrative_anchor": "The Jar Wizard fades away as the jars break and stolen dreams return to the sky."
+    }
+  ]
+}
