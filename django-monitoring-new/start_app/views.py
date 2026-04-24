@@ -35,7 +35,12 @@ def register_device(request):
 
 @api_view(['POST'])
 def update_device_status(request):
-    """Child app heartbeat / online status."""
+    """Child app heartbeat / online status.
+
+    The device also pushes its current enforcement-capability flags here
+    (usage access, accessibility, battery). Any of these absent from the
+    request is left untouched on the row (so old device builds still work).
+    """
     device_id = request.data.get('device_id')
     is_online = request.data.get('is_online', True)
 
@@ -48,8 +53,18 @@ def update_device_status(request):
         return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
 
     device.is_online = bool(is_online)
-    device.save(update_fields=['is_online', 'last_seen'])
+    fields = ['is_online', 'last_seen']
 
+    for key, attr in (
+        ('usage_access_granted', 'usage_access_granted'),
+        ('accessibility_enabled', 'accessibility_enabled'),
+        ('battery_ignored', 'battery_ignored'),
+    ):
+        if key in request.data:
+            setattr(device, attr, bool(request.data.get(key)))
+            fields.append(attr)
+
+    device.save(update_fields=fields)
     return Response({'status': 'ok'})
 
 @api_view(['GET'])
@@ -58,3 +73,25 @@ def get_devices(request, parent_id):
     devices = Device.objects.filter(parent_id=parent_id, is_active=True)
     serializer = DeviceSerializer(devices, many=True)
     return Response(serializer.data)
+
+
+@api_view(['GET', 'POST'])
+def installed_apps(request, device_id):
+    """
+    GET  — parent fetches the installed app list for a child device.
+    POST — child pushes its current list of installed apps.
+    """
+    try:
+        device = Device.objects.get(device_id=device_id)
+    except Device.DoesNotExist:
+        return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method == 'POST':
+        apps = request.data.get('apps', [])
+        if not isinstance(apps, list):
+            return Response({'error': 'apps must be a list'}, status=status.HTTP_400_BAD_REQUEST)
+        device.installed_apps = apps
+        device.save(update_fields=['installed_apps'])
+        return Response({'status': 'ok', 'count': len(apps)})
+
+    return Response({'apps': device.installed_apps})

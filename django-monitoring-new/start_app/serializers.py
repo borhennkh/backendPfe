@@ -12,6 +12,9 @@ class DeviceSerializer(serializers.ModelSerializer):
             'device_model',
             'is_online',
             'is_active',
+            'usage_access_granted',
+            'accessibility_enabled',
+            'battery_ignored',
             'created_at',
             'last_seen',
         ]
