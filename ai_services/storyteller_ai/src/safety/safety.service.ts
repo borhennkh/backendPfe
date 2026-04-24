@@ -24,4 +24,22 @@ export class SafetyService {
       where: { place_name: In(placeNames) }
     });
   }
+
+  async getAllSpecies(): Promise<SpeciesSafetyOverride[]> {
+    return await this.speciesRepo.find();
+  }
+
+  async getAllPlaces(): Promise<PlaceSafetyOverride[]> {
+    return await this.placeRepo.find();
+  }
+
+  async createSpecies(data: Partial<SpeciesSafetyOverride>): Promise<SpeciesSafetyOverride> {
+    const newSpecies = this.speciesRepo.create(data);
+    return await this.speciesRepo.save(newSpecies);
+  }
+
+  async createPlace(data: Partial<PlaceSafetyOverride>): Promise<PlaceSafetyOverride> {
+    const newPlace = this.placeRepo.create(data);
+    return await this.placeRepo.save(newPlace);
+  }
 }
