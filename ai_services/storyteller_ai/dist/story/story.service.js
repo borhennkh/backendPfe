@@ -70,7 +70,7 @@ Return this exact JSON structure:
     }
   ]
 }`;
-        const jsonOutput = await this.aiService.generateStory(systemPrompt, userPrompt);
+        const jsonOutput = await this.aiService.chat(systemPrompt, userPrompt, true);
         const story = this.storyRepo.create({
             child_id: config.child_id,
             config_id: config.id,

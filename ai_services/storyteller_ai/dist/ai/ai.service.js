@@ -8,52 +8,77 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 var AiService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AiService = void 0;
 const common_1 = require("@nestjs/common");
 const config_1 = require("@nestjs/config");
+const groq_sdk_1 = __importDefault(require("groq-sdk"));
 let AiService = AiService_1 = class AiService {
     configService;
     logger = new common_1.Logger(AiService_1.name);
-    apiKey;
+    groq;
+    modalEndpoint;
     constructor(configService) {
         this.configService = configService;
-        this.apiKey = this.configService.get('MISTRAL_API_KEY') || 'xm3tRcIpA4X5otomR3cVHZ0jlfRLOTV3';
-        if (!this.apiKey) {
-            this.logger.error('MISTRAL_API_KEY is not defined in environment variables');
-        }
+        this.groq = new groq_sdk_1.default({
+            apiKey: this.configService.get('GROQ_API_KEY'),
+        });
+        this.modalEndpoint = this.configService.get('HF_API_URL') ?? '';
     }
-    async generateStory(systemPrompt, userPrompt) {
+    async chat(systemPrompt, userPrompt, jsonMode = false) {
         try {
-            this.logger.log('Sending request to Mistral AI API...');
-            const response = await fetch('https://api.mistral.ai/v1/chat/completions', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${this.apiKey}`
-                },
-                body: JSON.stringify({
-                    model: "mistral-large-latest",
-                    response_format: { type: "json_object" },
-                    messages: [
-                        { role: "system", content: systemPrompt },
-                        { role: "user", content: userPrompt }
-                    ]
-                })
+            this.logger.log('Sending request to Groq...');
+            const response = await this.groq.chat.completions.create({
+                model: 'llama-3.1-8b-instant',
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: userPrompt },
+                ],
+                ...(jsonMode && { response_format: { type: 'json_object' } }),
             });
-            if (!response.ok) {
-                const errorText = await response.text();
-                this.logger.error(`Mistral API Error (${response.status}): ${errorText}`);
-                throw new Error(`Mistral API failed with status ${response.status}`);
-            }
-            const data = await response.json();
-            const responseText = data.choices[0].message.content;
-            return JSON.parse(responseText);
+            const content = response.choices[0].message.content;
+            return jsonMode ? JSON.parse(content ?? '{}') : content;
         }
         catch (error) {
-            this.logger.error(`Failed to generate story from Mistral AI: ${error.message}`, error.stack);
-            throw new common_1.HttpException('AI generation failed. Please try again later.', common_1.HttpStatus.INTERNAL_SERVER_ERROR);
+            this.logger.error(`Groq request failed: ${error.message}`);
+            throw new common_1.HttpException('AI request failed.', common_1.HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+    async generateImage(prompt, negativePrompt, controlImageBase64) {
+        try {
+            this.logger.log('Sending image generation request to Modal...');
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+            let response;
+            try {
+                response = await fetch(this.modalEndpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        prompt,
+                        negative_prompt: negativePrompt,
+                        control_image: controlImageBase64,
+                    }),
+                    signal: controller.signal,
+                });
+            }
+            finally {
+                clearTimeout(timeout);
+            }
+            if (!response.ok) {
+                const err = await response.text();
+                throw new Error(`Modal returned ${response.status}: ${err}`);
+            }
+            const data = await response.json();
+            return data.image;
+        }
+        catch (error) {
+            this.logger.error(`Image generation failed: ${error.message}`);
+            throw new common_1.HttpException('Image generation failed.', common_1.HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 };

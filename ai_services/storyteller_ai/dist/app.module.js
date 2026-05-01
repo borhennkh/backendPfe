@@ -18,6 +18,10 @@ const config_module_1 = require("./config/config.module");
 const reflection_module_1 = require("./reflection/reflection.module");
 const story_module_1 = require("./story/story.module");
 const ai_module_1 = require("./ai/ai.module");
+const session_module_1 = require("./session/session.module");
+const world_state_module_1 = require("./world-state/world-state.module");
+const agents_module_1 = require("./agents/agents.module");
+const orchestrator_module_1 = require("./orchestrator/orchestrator.module");
 let AppModule = class AppModule {
 };
 exports.AppModule = AppModule;
@@ -40,7 +44,11 @@ exports.AppModule = AppModule = __decorate([
             config_module_1.ConfigModule,
             reflection_module_1.ReflectionModule,
             story_module_1.StoryModule,
-            ai_module_1.AiModule
+            ai_module_1.AiModule,
+            session_module_1.SessionModule,
+            world_state_module_1.WorldStateModule,
+            agents_module_1.AgentsModule,
+            orchestrator_module_1.OrchestratorModule,
         ],
         controllers: [app_controller_1.AppController],
         providers: [app_service_1.AppService],

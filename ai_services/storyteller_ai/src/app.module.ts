@@ -9,6 +9,11 @@ import { ConfigModule } from './config/config.module';
 import { ReflectionModule } from './reflection/reflection.module';
 import { StoryModule } from './story/story.module';
 import { AiModule } from './ai/ai.module';
+import { SessionModule } from './session/session.module';
+import { WorldStateModule } from './world-state/world-state.module';
+import { AgentsModule } from './agents/agents.module';
+import { OrchestratorModule } from './orchestrator/orchestrator.module';
+import { SportModule } from './sport/sport.module';
 
 @Module({
   imports: [
@@ -23,12 +28,17 @@ import { AiModule } from './ai/ai.module';
       autoLoadEntities: true,
       synchronize: true, // Auto-create tables for dev
     }),
-    SceneModule, 
-    SafetyModule, 
-    ConfigModule, 
-    ReflectionModule, 
-    StoryModule, 
-    AiModule
+    SceneModule,
+    SafetyModule,
+    ConfigModule,
+    ReflectionModule,
+    StoryModule,
+    AiModule,
+    SessionModule,
+    WorldStateModule,
+    AgentsModule,
+    OrchestratorModule,
+    SportModule,
   ],
   controllers: [AppController],
   providers: [AppService],

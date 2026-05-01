@@ -2,6 +2,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, Jo
 import { SceneSet } from '../../scene/entities/scene-set.entity';
 import { ChildReflection } from '../../reflection/entities/child-reflection.entity';
 import { GeneratedStory } from '../../story/entities/generated-story.entity';
+import { StorySession } from '../../session/entities/story-session.entity';
 
 @Entity('parent_daily_configs')
 export class ParentDailyConfig {
@@ -29,6 +30,9 @@ export class ParentDailyConfig {
   @Column()
   value_focus: string;
 
+  @Column({ default: '4-6' })
+  age_group: string; // "4-6" | "7-9" | "10-12"
+
   @Column({ default: 'pending' })
   status: string; // "pending", "in_progress", "completed"
 
@@ -47,4 +51,7 @@ export class ParentDailyConfig {
 
   @OneToMany(() => GeneratedStory, story => story.config)
   generated_stories: GeneratedStory[];
+
+  @OneToMany(() => StorySession, session => session.config)
+  story_sessions: StorySession[];
 }

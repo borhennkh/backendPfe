@@ -2,7 +2,9 @@ import { ConfigService } from '@nestjs/config';
 export declare class AiService {
     private configService;
     private readonly logger;
-    private apiKey;
+    private groq;
+    private modalEndpoint;
     constructor(configService: ConfigService);
-    generateStory(systemPrompt: string, userPrompt: string): Promise<any>;
+    chat(systemPrompt: string, userPrompt: string, jsonMode?: boolean): Promise<any>;
+    generateImage(prompt: string, negativePrompt: string, controlImageBase64: string): Promise<string>;
 }

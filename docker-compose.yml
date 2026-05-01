@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15
@@ -68,12 +66,26 @@ services:
     volumes:
       - storyteller_postgres_data:/var/lib/postgresql/data
 
+  storyteller-langgraph:
+    build: ./ai_services/storyteller_langgraph
+    container_name: storyteller-langgraph
+    restart: unless-stopped
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      HF_API_URL: ${HF_API_URL}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./ai_services/storyteller_langgraph/app:/app/app
+      - ./ai_services/storyteller_ai/assets:/app/assets:ro
+
   storyteller-ai:
     build: ./ai_services/storyteller_ai
     container_name: storyteller-ai
     restart: unless-stopped
     depends_on:
       - storyteller-postgres
+      - storyteller-langgraph
     environment:
       NODE_ENV: production
       DB_HOST: storyteller-postgres
@@ -82,13 +94,30 @@ services:
       DB_PASSWORD: ${STORYTELLER_DB_PASSWORD:-admin}
       DB_NAME: ${STORYTELLER_DB_NAME:-storytellerdb}
       PORT: 3001
-      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-xm3tRcIpA4X5otomR3cVHZ0jlfRLOTV3}
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      HF_API_KEY: ${HF_API_KEY}
+      HF_API_URL: ${HF_API_URL}
+      LANGGRAPH_URL: http://storyteller-langgraph:8000
     ports:
       - "3001:3001"
     volumes:
       - ./ai_services/storyteller_ai/assets:/app/assets
 
+  monitoring-service:
+    build: ./django-monitoring-new
+    container_name: monitoring-service
+    restart: unless-stopped
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-change-me-in-production}
+      DEBUG: "True"
+      DB_PATH: /app/db_data/db.sqlite3
+    ports:
+      - "8001:8001"
+    volumes:
+      - monitoring_db:/app/db_data
+
 volumes:
   postgres_data:
   keycloak_data:
   storyteller_postgres_data:
+  monitoring_db:
