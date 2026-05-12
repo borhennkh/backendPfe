@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Storyteller AI Admin Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --text-color: #f8fafc;
+            --primary: #3b82f6;
+            --primary-hover: #2563eb;
+            --secondary: #8b5cf6;
+            --glass-bg: rgba(255, 255, 255, 0.03);
+            --glass-border: rgba(255, 255, 255, 0.08);
+            --glass-highlight: rgba(255, 255, 255, 0.1);
+            --danger: #ef4444;
+            --success: #10b981;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            background-image: 
+                radial-gradient(at 0% 0%, rgba(59, 130, 246, 0.15) 0px, transparent 50%),
+                radial-gradient(at 100% 100%, rgba(139, 92, 246, 0.15) 0px, transparent 50%);
+            color: var(--text-color);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+        }
+
+        header {
+            padding: 2rem;
+            text-align: center;
+            border-bottom: 1px solid var(--glass-border);
+            background: rgba(15, 23, 42, 0.8);
+            backdrop-filter: blur(12px);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        h1 {
+            font-weight: 700;
+            font-size: 2.5rem;
+            background: linear-gradient(to right, #60a5fa, #a78bfa);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.5rem;
+        }
+
+        p.subtitle {
+            color: #94a3b8;
+            font-weight: 300;
+        }
+
+        main {
+            flex: 1;
+            padding: 2rem;
+            max-width: 1200px;
+            margin: 0 auto;
+            width: 100%;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 2rem;
+            justify-content: center;
+        }
+
+        .tab-btn {
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            color: var(--text-color);
+            padding: 0.75rem 2rem;
+            border-radius: 9999px;
+            font-size: 1rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .tab-btn:hover {
+            background: var(--glass-highlight);
+            transform: translateY(-2px);
+        }
+
+        .tab-btn.active {
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            border-color: transparent;
+            box-shadow: 0 4px 14px 0 rgba(59, 130, 246, 0.39);
+        }
+
+        .tab-content {
+            display: none;
+            animation: fadeIn 0.4s ease-out;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .grid-layout {
+            display: grid;
+            grid-template-columns: 1fr 2fr;
+            gap: 2rem;
+        }
+
+        @media (max-width: 900px) {
+            .grid-layout {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 2rem;
+            backdrop-filter: blur(16px);
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        h2 {
+            font-size: 1.5rem;
+            margin-bottom: 1.5rem;
+            color: #e2e8f0;
+            font-weight: 600;
+        }
+
+        .form-group {
+            margin-bottom: 1.25rem;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-size: 0.875rem;
+            color: #cbd5e1;
+            font-weight: 500;
+        }
+
+        input[type="text"], textarea {
+            width: 100%;
+            background: rgba(0, 0, 0, 0.2);
+            border: 1px solid var(--glass-border);
+            color: var(--text-color);
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 0.95rem;
+            transition: all 0.2s;
+        }
+
+        input[type="text"]:focus, textarea:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+        }
+
+        textarea {
+            resize: vertical;
+            min-height: 100px;
+        }
+
+        .helper-text {
+            font-size: 0.75rem;
+            color: #64748b;
+            margin-top: 0.25rem;
+        }
+
+        button.submit-btn {
+            width: 100%;
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            color: white;
+            border: none;
+            padding: 0.875rem;
+            border-radius: 8px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-top: 1rem;
+        }
+
+        button.submit-btn:hover {
+            box-shadow: 0 4px 14px 0 rgba(59, 130, 246, 0.39);
+            transform: translateY(-2px);
+        }
+
+        button.submit-btn:active {
+            transform: translateY(0);
+        }
+
+        /* Table Styles */
+        .table-container {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 1rem;
+            text-align: left;
+            border-bottom: 1px solid var(--glass-border);
+        }
+
+        th {
+            font-weight: 600;
+            color: #94a3b8;
+            font-size: 0.875rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        td {
+            font-size: 0.95rem;
+            color: #e2e8f0;
+            vertical-align: top;
+        }
+
+        tr:hover td {
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        .badge {
+            display: inline-block;
+            background: rgba(59, 130, 246, 0.2);
+            color: #93c5fd;
+            padding: 0.25rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            margin: 0.125rem;
+        }
+        
+        .toast {
+            position: fixed;
+            bottom: 2rem;
+            right: 2rem;
+            padding: 1rem 1.5rem;
+            border-radius: 8px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            color: white;
+            font-weight: 500;
+            transform: translateY(100px);
+            opacity: 0;
+            transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+            z-index: 1000;
+        }
+
+        .toast.show {
+            transform: translateY(0);
+            opacity: 1;
+        }
+        
+        .toast.success { border-left: 4px solid var(--success); }
+        .toast.error { border-left: 4px solid var(--danger); }
+        
+        /* Skeleton loading */
+        .skeleton {
+            background: linear-gradient(90deg, rgba(255,255,255,0.03) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.03) 75%);
+            background-size: 200% 100%;
+            animation: loading 1.5s infinite;
+            border-radius: 4px;
+            height: 1rem;
+            margin-bottom: 0.5rem;
+        }
+        
+        @keyframes loading {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Storyteller AI Dashboard</h1>
+        <p class="subtitle">Manage constraints and safety overrides dynamically</p>
+    </header>
+
+    <main>
+        <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab('places')">Places</button>
+            <button class="tab-btn" onclick="switchTab('species')">Species</button>
+        </div>
+
+        <!-- PLACES TAB -->
+        <div id="places-tab" class="tab-content active">
+            <div class="grid-layout">
+                <div class="card">
+                    <h2>Add New Place</h2>
+                    <form id="place-form" onsubmit="submitPlace(event)">
+                        <div class="form-group">
+                            <label for="place_name">System Name (Unique)</label>
+                            <input type="text" id="place_name" required placeholder="e.g. enchanted_forest">
+                        </div>
+                        <div class="form-group">
+                            <label for="place_display_name">Display Name</label>
+                            <input type="text" id="place_display_name" required placeholder="e.g. Enchanted Forest">
+                        </div>
+                        <div class="form-group">
+                            <label for="place_child_safe_definition">Child Safe Definition</label>
+                            <textarea id="place_child_safe_definition" required placeholder="Describe the place safely..."></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="place_forbidden_concepts">Forbidden Concepts (comma separated)</label>
+                            <input type="text" id="place_forbidden_concepts" required placeholder="e.g. dark magic, evil monsters">
+                        </div>
+                        <button type="submit" class="submit-btn" id="btn-submit-place">Save Place</button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <h2>Existing Places</h2>
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Display Name</th>
+                                    <th>Definition</th>
+                                    <th>Forbidden Concepts</th>
+                                </tr>
+                            </thead>
+                            <tbody id="places-table-body">
+                                <tr><td colspan="3"><div class="skeleton"></div><div class="skeleton"></div></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SPECIES TAB -->
+        <div id="species-tab" class="tab-content">
+            <div class="grid-layout">
+                <div class="card">
+                    <h2>Add New Species</h2>
+                    <form id="species-form" onsubmit="submitSpecies(event)">
+                        <div class="form-group">
+                            <label for="species_name">System Name (Unique)</label>
+                            <input type="text" id="species_name" required placeholder="e.g. fire_dragon">
+                        </div>
+                        <div class="form-group">
+                            <label for="species_display_name">Display Name</label>
+                            <input type="text" id="species_display_name" required placeholder="e.g. Fire Dragon">
+                        </div>
+                        <div class="form-group">
+                            <label for="species_child_safe_definition">Child Safe Definition</label>
+                            <textarea id="species_child_safe_definition" required placeholder="Describe the species safely..."></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="species_appearance_traits">Appearance Traits (comma separated)</label>
+                            <input type="text" id="species_appearance_traits" required placeholder="e.g. red scales, wings">
+                        </div>
+                        <div class="form-group">
+                            <label for="species_behavior_traits">Behavior Traits (comma separated)</label>
+                            <input type="text" id="species_behavior_traits" required placeholder="e.g. friendly, brave">
+                        </div>
+                        <div class="form-group">
+                            <label for="species_forbidden_concepts">Forbidden Concepts (comma separated)</label>
+                            <input type="text" id="species_forbidden_concepts" required placeholder="e.g. violence, burning towns">
+                        </div>
+                        <div class="form-group">
+                            <label for="species_recommended_lesson">Recommended Lesson</label>
+                            <input type="text" id="species_recommended_lesson" required placeholder="e.g. Friendship, Courage">
+                        </div>
+                        <button type="submit" class="submit-btn" id="btn-submit-species">Save Species</button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <h2>Existing Species</h2>
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Display Name</th>
+                                    <th>Traits</th>
+                                    <th>Lesson</th>
+                                </tr>
+                            </thead>
+                            <tbody id="species-table-body">
+                                <tr><td colspan="3"><div class="skeleton"></div><div class="skeleton"></div></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div id="toast" class="toast">Action completed successfully</div>
+
+    <script>
+        const API_BASE = '/safety';
+
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+            
+            document.getElementById(`${tabId}-tab`).classList.add('active');
+            event.target.classList.add('active');
+            
+            if (tabId === 'places') fetchPlaces();
+            if (tabId === 'species') fetchSpecies();
+        }
+
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.className = `toast show ${type}`;
+            setTimeout(() => {
+                toast.classList.remove('show');
+            }, 3000);
+        }
+
+        function parseCommaArray(str) {
+            return str.split(',').map(s => s.trim()).filter(s => s.length > 0);
+        }
+
+        function createBadges(arr) {
+            if (!arr || !Array.isArray(arr)) return '';
+            return arr.map(item => `<span class="badge">${item}</span>`).join('');
+        }
+
+        // --- PLACES ---
+
+        async function fetchPlaces() {
+            try {
+                const res = await fetch(`${API_BASE}/places`);
+                if (!res.ok) throw new Error('Failed to fetch places');
+                const places = await res.json();
+                
+                const tbody = document.getElementById('places-table-body');
+                if (places.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:#64748b;">No places found</td></tr>';
+                    return;
+                }
+                
+                tbody.innerHTML = places.map(p => `
+                    <tr>
+                        <td><strong>${p.display_name}</strong><br><span style="font-size:0.75rem;color:#64748b;">${p.place_name}</span></td>
+                        <td>${p.child_safe_definition}</td>
+                        <td>${createBadges(p.forbidden_concepts)}</td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                console.error(err);
+                showToast('Error loading places', 'error');
+            }
+        }
+
+        async function submitPlace(e) {
+            e.preventDefault();
+            const btn = document.getElementById('btn-submit-place');
+            const originalText = btn.textContent;
+            btn.textContent = 'Saving...';
+            btn.disabled = true;
+
+            const data = {
+                place_name: document.getElementById('place_name').value,
+                display_name: document.getElementById('place_display_name').value,
+                child_safe_definition: document.getElementById('place_child_safe_definition').value,
+                forbidden_concepts: parseCommaArray(document.getElementById('place_forbidden_concepts').value)
+            };
+
+            try {
+                const res = await fetch(`${API_BASE}/places`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                
+                if (!res.ok) throw new Error('Failed to save');
+                
+                showToast('Place saved successfully!');
+                document.getElementById('place-form').reset();
+                fetchPlaces();
+            } catch (err) {
+                showToast(err.message, 'error');
+            } finally {
+                btn.textContent = originalText;
+                btn.disabled = false;
+            }
+        }
+
+        // --- SPECIES ---
+
+        async function fetchSpecies() {
+            try {
+                const res = await fetch(`${API_BASE}/species`);
+                if (!res.ok) throw new Error('Failed to fetch species');
+                const species = await res.json();
+                
+                const tbody = document.getElementById('species-table-body');
+                if (species.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:#64748b;">No species found</td></tr>';
+                    return;
+                }
+                
+                tbody.innerHTML = species.map(s => `
+                    <tr>
+                        <td><strong>${s.display_name}</strong><br><span style="font-size:0.75rem;color:#64748b;">${s.species_name}</span></td>
+                        <td>
+                            <div><small style="color:#94a3b8">App:</small> ${createBadges(s.appearance_traits)}</div>
+                            <div style="margin-top:4px"><small style="color:#94a3b8">Behav:</small> ${createBadges(s.behavior_traits)}</div>
+                        </td>
+                        <td>${s.recommended_lesson}</td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                console.error(err);
+                showToast('Error loading species', 'error');
+            }
+        }
+
+        async function submitSpecies(e) {
+            e.preventDefault();
+            const btn = document.getElementById('btn-submit-species');
+            const originalText = btn.textContent;
+            btn.textContent = 'Saving...';
+            btn.disabled = true;
+
+            const data = {
+                species_name: document.getElementById('species_name').value,
+                display_name: document.getElementById('species_display_name').value,
+                child_safe_definition: document.getElementById('species_child_safe_definition').value,
+                appearance_traits: parseCommaArray(document.getElementById('species_appearance_traits').value),
+                behavior_traits: parseCommaArray(document.getElementById('species_behavior_traits').value),
+                forbidden_concepts: parseCommaArray(document.getElementById('species_forbidden_concepts').value),
+                recommended_lesson: document.getElementById('species_recommended_lesson').value
+            };
+
+            try {
+                const res = await fetch(`${API_BASE}/species`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                
+                if (!res.ok) throw new Error('Failed to save');
+                
+                showToast('Species saved successfully!');
+                document.getElementById('species-form').reset();
+                fetchSpecies();
+            } catch (err) {
+                showToast(err.message, 'error');
+            } finally {
+                btn.textContent = originalText;
+                btn.disabled = false;
+            }
+        }
+
+        // Initial load
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchPlaces();
+        });
+    </script>
+</body>
+</html>

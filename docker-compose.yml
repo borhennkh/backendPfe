@@ -1,0 +1,123 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: kids-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-admin}
+      POSTGRES_DB: ${DB_NAME:-kidsdb}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest
+    container_name: kids-keycloak
+    command: start-dev --import-realm
+    restart: unless-stopped
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+      - keycloak_data:/opt/keycloak/data
+    ports:
+      - "8080:8080"
+
+  core-service:
+    build: ./core-service
+    container_name: core-service
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - keycloak
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-admin}
+      DB_PASSWORD: ${DB_PASSWORD:-admin}
+      DB_NAME: ${DB_NAME:-kidsdb}
+      PORT: 3000
+      CORS_ORIGINS: "*"
+      DEVICE_JWT_SECRET: ${DEVICE_JWT_SECRET:-change-me-to-a-random-secret-at-least-32-chars}
+      DEVICE_ACCESS_TOKEN_TTL: 15m
+      DEVICE_REFRESH_TOKEN_TTL: 30d
+      KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/kids-app/protocol/openid-connect/certs
+      KEYCLOAK_ISSUER: http://${machine_ip}:8080/realms/kids-app
+      JWT_AUDIENCE: account
+    ports:
+      - "3000:3000"
+
+  storyteller-postgres:
+    image: postgres:15
+    container_name: storyteller-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${STORYTELLER_DB_USER:-admin}
+      POSTGRES_PASSWORD: ${STORYTELLER_DB_PASSWORD:-admin}
+      POSTGRES_DB: ${STORYTELLER_DB_NAME:-storytellerdb}
+    ports:
+      - "5434:5432"
+    volumes:
+      - storyteller_postgres_data:/var/lib/postgresql/data
+
+  storyteller-langgraph:
+    build: ./ai_services/storyteller_langgraph
+    container_name: storyteller-langgraph
+    restart: unless-stopped
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      HF_API_URL: ${HF_API_URL}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./ai_services/storyteller_langgraph/app:/app/app
+      - ./ai_services/storyteller_ai/assets:/app/assets:ro
+
+  storyteller-ai:
+    build: ./ai_services/storyteller_ai
+    container_name: storyteller-ai
+    restart: unless-stopped
+    depends_on:
+      - storyteller-postgres
+      - storyteller-langgraph
+    environment:
+      NODE_ENV: production
+      DB_HOST: storyteller-postgres
+      DB_PORT: 5432
+      DB_USER: ${STORYTELLER_DB_USER:-admin}
+      DB_PASSWORD: ${STORYTELLER_DB_PASSWORD:-admin}
+      DB_NAME: ${STORYTELLER_DB_NAME:-storytellerdb}
+      PORT: 3001
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      HF_API_KEY: ${HF_API_KEY}
+      HF_API_URL: ${HF_API_URL}
+      LANGGRAPH_URL: http://storyteller-langgraph:8000
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./ai_services/storyteller_ai/assets:/app/assets
+
+  monitoring-service:
+    build: ./django-monitoring-new
+    container_name: monitoring-service
+    restart: unless-stopped
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-change-me-in-production}
+      DEBUG: "True"
+      DB_PATH: /app/db_data/db.sqlite3
+    ports:
+      - "8001:8001"
+    volumes:
+      - monitoring_db:/app/db_data
+
+volumes:
+  postgres_data:
+  keycloak_data:
+  storyteller_postgres_data:
+  monitoring_db:

@@ -1,0 +1,15 @@
+# Local environment variables
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+
+# Django
+*.sqlite3
+
+# Test artifacts
+test_outputs/

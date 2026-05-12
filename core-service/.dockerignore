@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+*.log
+.git
+.gitignore
+README.md
+CORE_SERVICE_AUDIT.md
+FRONTEND_CHANGES_REQUIRED.md
+CHILD_PROFILE_API.md

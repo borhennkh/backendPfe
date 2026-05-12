@@ -1,0 +1,473 @@
+"""REST controllers for /v2/gamification/* (spec Section 3).
+
+Thin layer over services.py — input parsing, error mapping, response shaping.
+BondingFeatureGuard is enforced by `bonding_required` decorator that mirrors
+the NestJS guard semantics: 403 BONDING_NOT_ENABLED when feature flag is off.
+"""
+
+from functools import wraps
+
+from django.core.exceptions import ValidationError
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+from . import services
+from .engagement import compute_engagement, reward_band
+from .models import (
+    CoAdventure,
+    FamilyStreak,
+    FamilyVault,
+    Kudos,
+    NotificationPolicy,
+    Pairing,
+    ParentAvatar,
+    SurpriseGift,
+    VoiceClip,
+    SafetyStatus,
+    VaultStatus,
+)
+from .serializers import (
+    CoAdventureSerializer,
+    FamilyStreakSerializer,
+    FamilyVaultSerializer,
+    KudosSerializer,
+    NotificationPolicySerializer,
+    PairingSerializer,
+    ParentAvatarSerializer,
+    SurpriseGiftSerializer,
+    TaskCompletionSerializer,
+    VoiceClipSerializer,
+)
+
+
+# ---------------------------------------------------------------------------
+# Guard
+# ---------------------------------------------------------------------------
+
+def bonding_required(view_func):
+    """Mirrors NestJS BondingFeatureGuard.
+
+    The caller must include `?pairing_id=` or path-param `pairing_id`. Cached
+    by Django's per-process LRU isn't strictly necessary at the SQLite scale
+    in this repo, but the call shape matches what NestJS does.
+    """
+    @wraps(view_func)
+    def wrapped(request, *args, **kwargs):
+        pairing_id = (
+            kwargs.get('pairing_id')
+            or request.query_params.get('pairing_id')
+            or request.data.get('pairing_id') if hasattr(request, 'data') else None
+        )
+        if pairing_id is None:
+            return Response(
+                {'code': 'BONDING_NOT_ENABLED', 'detail': 'pairing_id required'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+        if not pairing or not pairing.bonding_enabled:
+            return Response(
+                {'code': 'BONDING_NOT_ENABLED'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        request._pairing = pairing
+        return view_func(request, *args, **kwargs)
+    return wrapped
+
+
+# ---------------------------------------------------------------------------
+# Bonding config + pairing init (called by core-service)
+# ---------------------------------------------------------------------------
+
+@api_view(['POST'])
+def internal_pairing_init(request):
+    """Internal hook — initialise gamification side-records for a new pairing."""
+    pairing_id = request.data.get('pairing_id')
+    parent_id = request.data.get('parent_id')
+    child_id = request.data.get('child_id')
+    age_group = request.data.get('age_group', 'JUNIOR')
+    if not (pairing_id and parent_id and child_id):
+        return Response({'detail': 'pairing_id, parent_id, child_id required'}, status=400)
+    pairing = services.initialise_pairing(pairing_id, parent_id, child_id, age_group)
+    return Response(PairingSerializer(pairing).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
+def bonding_config(request, pairing_id):
+    return Response(services.bonding_config(pairing_id))
+
+
+@api_view(['POST'])
+def enable_bonding(request, pairing_id):
+    """Parent toggles bondingEnabled=True after completing onboarding."""
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    pairing.bonding_enabled = True
+    pairing.parent_bonding_v2_flag = True
+    pairing.save(update_fields=['bonding_enabled', 'parent_bonding_v2_flag'])
+    return Response({'pairing_id': pairing_id, 'bondingEnabled': True})
+
+
+# ---------------------------------------------------------------------------
+# Vault (Section 3.1)
+# ---------------------------------------------------------------------------
+
+@api_view(['POST'])
+@bonding_required
+def vault_create(request):
+    try:
+        vault = services.create_vault(
+            pairing_id=request.data['pairing_id'],
+            description=request.data.get('description', ''),
+            target=request.data.get('target_bond_tokens', 50),
+            reward=request.data.get('real_world_reward', ''),
+        )
+    except (Pairing.DoesNotExist, KeyError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(FamilyVaultSerializer(vault).data, status=201)
+
+
+@api_view(['GET'])
+def vault_for_pairing(request, pairing_id):
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    vault = FamilyVault.objects.filter(
+        pairing=pairing,
+    ).exclude(status=VaultStatus.EXPIRED).order_by('-created_at').first()
+    if not vault:
+        return Response({'detail': 'no vault'}, status=404)
+    return Response(FamilyVaultSerializer(vault).data)
+
+
+@api_view(['POST'])
+def vault_contribute(request, vault_id):
+    """Internal endpoint — used by CoAdventure module + streak scheduler."""
+    vault = get_object_or_404(FamilyVault, id=vault_id)
+    amount = int(request.data.get('tokens', 0))
+    contributor_id = request.data.get('contributor_id', '')
+    role = request.data.get('contributor_role', 'PARENT')
+    vault.add_tokens(amount, contributor_id, role)
+    return Response(FamilyVaultSerializer(vault).data)
+
+
+@api_view(['POST'])
+def vault_confirm(request, vault_id):
+    try:
+        vault = services.confirm_vault_reward(vault_id)
+    except ValidationError as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(FamilyVaultSerializer(vault).data)
+
+
+@api_view(['GET'])
+def vault_history(request, vault_id):
+    vault = get_object_or_404(FamilyVault, id=vault_id)
+    return Response(FamilyVaultSerializer(vault).data)
+
+
+# ---------------------------------------------------------------------------
+# Co-Adventure (Section 3.2)
+# ---------------------------------------------------------------------------
+
+@api_view(['POST'])
+@bonding_required
+def co_adventure_create(request):
+    adv = services.create_co_adventure(
+        pairing_id=request.data['pairing_id'],
+        title=request.data.get('title', 'Untitled Adventure'),
+        description=request.data.get('description', ''),
+        reward_stars=int(request.data.get('reward_stars', 0)),
+        reward_gems=int(request.data.get('reward_gems', 0)),
+        age_group_required=request.data.get('age_group_required'),
+    )
+    return Response(CoAdventureSerializer(adv).data, status=201)
+
+
+@api_view(['PATCH'])
+def co_adventure_child_complete(request, adventure_id):
+    try:
+        adv = services.child_complete_adventure(adventure_id)
+    except (CoAdventure.DoesNotExist, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(CoAdventureSerializer(adv).data)
+
+
+@api_view(['PATCH'])
+def co_adventure_parent_verify(request, adventure_id):
+    try:
+        adv = services.parent_verify_adventure(
+            adventure_id, reaction_clip_id=request.data.get('reaction_clip_id'),
+        )
+    except (CoAdventure.DoesNotExist, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(CoAdventureSerializer(adv).data)
+
+
+@api_view(['GET'])
+def co_adventure_log(request, pairing_id):
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    qs = CoAdventure.objects.filter(pairing=pairing).order_by('-created_at')[:200]
+    return Response(CoAdventureSerializer(qs, many=True).data)
+
+
+@api_view(['GET'])
+def co_adventure_active(request, pairing_id):
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    qs = CoAdventure.objects.filter(
+        pairing=pairing, status__in=['PENDING', 'CHILD_DONE'],
+    ).order_by('-created_at')
+    return Response(CoAdventureSerializer(qs, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Kudos (Section 3.3)
+# ---------------------------------------------------------------------------
+
+@api_view(['POST'])
+@bonding_required
+def kudos_send(request):
+    try:
+        kudos = services.send_kudos(
+            pairing_id=request.data['pairing_id'],
+            sender_id=request.data['sender_id'],
+            sender_role=request.data['sender_role'],
+            recipient_id=request.data['recipient_id'],
+            kudos_type=request.data['type'],
+            media_url=request.data.get('media_url'),
+            preset_key=request.data.get('preset_key'),
+            message=request.data.get('message'),
+        )
+    except (KeyError, Pairing.DoesNotExist) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(KudosSerializer(kudos).data, status=201)
+
+
+@api_view(['GET'])
+def kudos_for_pairing(request, pairing_id):
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    qs = Kudos.objects.filter(pairing=pairing).order_by('-sent_at')[:200]
+    return Response(KudosSerializer(qs, many=True).data)
+
+
+@api_view(['PATCH'])
+def kudos_seen(request, kudos_id):
+    kudos = services.mark_kudos_seen(kudos_id)
+    return Response(KudosSerializer(kudos).data)
+
+
+@api_view(['GET'])
+def kudos_unseen_count(request, recipient_id):
+    return Response({
+        'recipient_id': recipient_id,
+        'unseen': services.unseen_kudos_count(recipient_id),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Influence (Section 3.4)
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+def influence_for_parent(request, parent_id):
+    acct = services.current_influence(parent_id)
+    return Response({
+        'id': str(acct.id),
+        'parent_id': acct.parent_id,
+        'points': acct.points,
+        'spent_points': acct.spent_points,
+        'available_points': acct.available_points,
+        'week_of': str(acct.week_of),
+    })
+
+
+@api_view(['POST'])
+def influence_spend(request):
+    try:
+        log = services.spend_influence_power(
+            parent_id=request.data['parent_id'],
+            power_type=request.data['power_type'],
+        )
+    except ValidationError as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response({
+        'id': str(log.id), 'power_type': log.power_type, 'week_of': str(log.week_of),
+    }, status=201)
+
+
+@api_view(['GET'])
+def influence_superpowers(request, parent_id):
+    return Response(services.list_available_superpowers(parent_id))
+
+
+@api_view(['POST'])
+def influence_grant(request):
+    """Internal — granted by activity-completion events / scheduler."""
+    acct = services.grant_influence_points(
+        request.data['parent_id'], int(request.data.get('amount', 1)),
+    )
+    return Response({'parent_id': acct.parent_id, 'points': acct.points})
+
+
+@api_view(['GET'])
+def influence_avatar(request, parent_id):
+    avatar = ParentAvatar.objects.filter(parent_id=parent_id).first()
+    if not avatar:
+        return Response({'detail': 'no avatar'}, status=404)
+    return Response(ParentAvatarSerializer(avatar).data)
+
+
+# ---------------------------------------------------------------------------
+# Surprise Cubby (Section 3.5)
+# ---------------------------------------------------------------------------
+
+@api_view(['POST'])
+@bonding_required
+def surprise_send(request):
+    try:
+        gift = services.send_surprise_gift(
+            pairing_id=request.data['pairing_id'],
+            parent_id=request.data['parent_id'],
+            child_id=request.data['child_id'],
+            stars=int(request.data.get('stars', 0)),
+            item_key=request.data.get('item_key'),
+            boost_multiplier=request.data.get('boost_multiplier'),
+            voice_note=request.data.get('voice_note', ''),
+        )
+    except (KeyError, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(SurpriseGiftSerializer(gift).data, status=201)
+
+
+@api_view(['PATCH'])
+def surprise_seen(request, gift_id):
+    try:
+        gift = services.mark_gift_seen(gift_id)
+    except SurpriseGift.DoesNotExist:
+        return Response({'detail': 'not found'}, status=404)
+    return Response(SurpriseGiftSerializer(gift).data)
+
+
+@api_view(['GET'])
+def surprise_history(request, pairing_id):
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    qs = SurpriseGift.objects.filter(pairing=pairing).order_by('-created_at')[:200]
+    return Response(SurpriseGiftSerializer(qs, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Family Streaks (Section 3.6)
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+def streak_for_pairing(request, pairing_id):
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    qs = FamilyStreak.objects.filter(pairing=pairing)
+    return Response(FamilyStreakSerializer(qs, many=True).data)
+
+
+@api_view(['POST'])
+def streak_event(request):
+    """Internal — emit a streak event."""
+    pairing = get_object_or_404(Pairing, pairing_id=request.data['pairing_id'])
+    services._bump_streak(pairing, request.data['streak_type'])
+    return Response({'ok': True})
+
+
+# ---------------------------------------------------------------------------
+# Engagement scoring (Section 6)
+# ---------------------------------------------------------------------------
+
+@api_view(['POST'])
+def engagement_score(request):
+    activity = request.data.get('activity_type')
+    signals = request.data.get('signals') or {}
+    child_id = request.data.get('child_id')
+    pairing_id = request.data.get('pairing_id')
+
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first() if pairing_id else None
+    age_group = pairing.age_group if pairing else 'JUNIOR'
+
+    result = compute_engagement(activity, signals, age_group=age_group)
+    multiplier = reward_band(result.score)
+    stars_awarded = int(round(int(request.data.get('reward_stars', 0)) * multiplier))
+
+    completion = services.record_task_completion(
+        pairing_id=pairing_id,
+        child_id=child_id,
+        activity_type=activity,
+        engagement_score=result.score,
+        signals=result.signals,
+        stars_awarded=stars_awarded,
+        task_definition_id=request.data.get('task_definition_id'),
+        co_adventure_id=request.data.get('co_adventure_id'),
+    )
+
+    return Response({
+        'engagement_score': result.score,
+        'reward_multiplier': multiplier,
+        'stars_awarded': stars_awarded,
+        'signals': result.signals,
+        'task_completion_id': str(completion.id),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Voice clips (safety pipeline)
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+def voice_clips_for_parent(request, parent_id):
+    status_filter = request.query_params.get('status')
+    qs = VoiceClip.objects.filter(owner_id=parent_id)
+    if status_filter:
+        qs = qs.filter(safety_status=status_filter)
+    return Response(VoiceClipSerializer(qs.order_by('-created_at')[:50], many=True).data)
+
+
+@api_view(['POST'])
+def voice_clip_review(request, clip_id):
+    """Internal — invoked by safety worker."""
+    clip = get_object_or_404(VoiceClip, id=clip_id)
+    clip.safety_status = request.data['status']
+    clip.transcription = request.data.get('transcription')
+    from django.utils import timezone
+    clip.reviewed_at = timezone.now()
+    clip.save()
+    return Response(VoiceClipSerializer(clip).data)
+
+
+# ---------------------------------------------------------------------------
+# Parent avatar
+# ---------------------------------------------------------------------------
+
+@api_view(['POST'])
+def avatar_upsert(request):
+    avatar = services.upsert_parent_avatar(
+        parent_id=request.data['parent_id'],
+        animal_key=request.data.get('animal_key', 'WISE_OWL'),
+        color_scheme=request.data.get('color_scheme', 'warm_amber'),
+    )
+    return Response(ParentAvatarSerializer(avatar).data)
+
+
+@api_view(['GET'])
+def avatar_for_parent(request, parent_id):
+    avatar = ParentAvatar.objects.filter(parent_id=parent_id).first()
+    if not avatar:
+        return Response({'detail': 'no avatar'}, status=404)
+    return Response(ParentAvatarSerializer(avatar).data)
+
+
+# ---------------------------------------------------------------------------
+# Notification policy
+# ---------------------------------------------------------------------------
+
+@api_view(['GET', 'PATCH'])
+def notification_policy(request, pairing_id):
+    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    policy, _ = NotificationPolicy.objects.get_or_create(pairing=pairing)
+    if request.method == 'PATCH':
+        for f in ('max_parent_nudges_per_day', 'quiet_hours_start', 'quiet_hours_end'):
+            if f in request.data:
+                setattr(policy, f, int(request.data[f]))
+        policy.save()
+    return Response(NotificationPolicySerializer(policy).data)
