@@ -472,9 +472,80 @@ class TaskCompletion(models.Model):
     )
     engagement_signals_json = models.JSONField(default=dict)
     stars_awarded = models.PositiveSmallIntegerField(default=0)
+    gems_awarded = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         indexes = [
             models.Index(fields=['child_id', '-created_at']),
         ]
+
+
+# ---------------------------------------------------------------------------
+# Shop — the child spends Stars/Gems.
+#   * Stars  -> temporary time on a blocked app (parent-approved).
+#   * Gems   -> a real-life prize the parent has defined (1 gem = 1000 stars).
+# Balances are computed as earned (Stars/Gems totals) minus the spends recorded
+# here; a DENIED request is treated as refunded (excluded from spends).
+# ---------------------------------------------------------------------------
+
+class TimePurchaseStatus(models.TextChoices):
+    REQUESTED = 'REQUESTED', 'Requested'
+    APPROVED = 'APPROVED', 'Approved'
+    DENIED = 'DENIED', 'Denied'
+
+
+class TimePurchase(models.Model):
+    """A child request to spend Stars for temporary access to a blocked app."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(Pairing, on_delete=models.CASCADE, related_name='time_purchases')
+    device = models.ForeignKey('start_app.Device', on_delete=models.CASCADE, related_name='time_purchases')
+    package_name = models.CharField(max_length=255)
+    app_name = models.CharField(max_length=255, blank=True, default='')
+    minutes = models.PositiveIntegerField(default=60)
+    stars_cost = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=10, choices=TimePurchaseStatus.choices, default=TimePurchaseStatus.REQUESTED)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+    @property
+    def is_active(self) -> bool:
+        return (
+            self.status == TimePurchaseStatus.APPROVED
+            and self.expires_at is not None
+            and self.expires_at > timezone.now()
+        )
+
+
+class Prize(models.Model):
+    """A real-life reward the parent defines, priced in Gems."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(Pairing, on_delete=models.CASCADE, related_name='prizes')
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default='')
+    gem_cost = models.PositiveIntegerField(default=1)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class PrizeRedemptionStatus(models.TextChoices):
+    REQUESTED = 'REQUESTED', 'Requested'        # awaiting parent confirmation
+    APPROVED = 'APPROVED', 'Approved'           # parent confirmed; awaiting child receipt
+    RECEIVED = 'RECEIVED', 'Received'           # child confirmed they got it
+    DENIED = 'DENIED', 'Denied'                 # parent rejected -> refunded
+
+
+class PrizeRedemption(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(Pairing, on_delete=models.CASCADE, related_name='redemptions')
+    prize = models.ForeignKey(Prize, on_delete=models.SET_NULL, null=True, blank=True, related_name='redemptions')
+    prize_name = models.CharField(max_length=120)        # snapshot for history
+    gem_cost = models.PositiveIntegerField(default=0)    # snapshot of price in gems
+    paid_currency = models.CharField(max_length=8, choices=[('GEMS', 'Gems'), ('STARS', 'Stars')], default='GEMS')
+    stars_spent = models.PositiveIntegerField(default=0)
+    gems_spent = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=10, choices=PrizeRedemptionStatus.choices, default=PrizeRedemptionStatus.REQUESTED)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    received_at = models.DateTimeField(null=True, blank=True)

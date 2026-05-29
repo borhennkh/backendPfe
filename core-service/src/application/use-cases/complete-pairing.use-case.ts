@@ -11,6 +11,7 @@ import { type ChildRepository, CHILD_REPOSITORY } from '../../domain/repositorie
 import { Device } from '../../domain/entities/device.entity';
 import { CryptoService } from '../../infrastructure/security/crypto.service';
 import { TokenService } from '../../infrastructure/security/token.service';
+import { BondingService } from '../../modules/bonding/bonding.service';
 
 export interface CompletePairingCommand {
   code: string;
@@ -37,6 +38,7 @@ export class CompletePairingUseCase {
     private readonly tokenService: TokenService,
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly bondingService: BondingService,
   ) {}
 
   async execute(command: CompletePairingCommand): Promise<CompletePairingResult> {
@@ -109,6 +111,19 @@ export class CompletePairingUseCase {
       deviceId,
       childId: savedDevice.childId,
       parentId: savedDevice.parentId,
+    });
+
+    // ── 7. Initialize bonding in gamification service (best-effort)
+    // This creates the Pairing record and related gamification entities
+    // Using session.childId as the pairing identifier for the gamification service
+    this.bondingService.notifyPairingInit({
+      pairingId: session.childId,
+      parentId: session.parentId,
+      childId: session.childId,
+    }).catch((err) => {
+      // BondingService already logs errors internally; we catch here to ensure
+      // the pairing flow completes even if gamification service is unavailable
+      console.error('Bonding initialization failed (pairing still succeeded):', err);
     });
 
     return { accessToken, refreshToken, deviceId, childId: session.childId, parentId: session.parentId };

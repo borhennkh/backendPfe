@@ -39,7 +39,7 @@ export class BondingService {
   private get baseUrl(): string {
     return (
       this.config.get<string>('GAMIFICATION_SERVICE_URL') ??
-      'http://monitoring-service:8001'
+      'http://localhost:8001'
     );
   }
 
@@ -49,6 +49,7 @@ export class BondingService {
     childId: string;
     ageGroup?: 'TODDLER' | 'JUNIOR' | 'TWEEN';
   }): Promise<void> {
+    this.logger.log(`[DEBUG] notifyPairingInit called: pairingId=${input.pairingId}, parentId=${input.parentId}, childId=${input.childId}`);
     const body = JSON.stringify({
       pairing_id: input.pairingId,
       parent_id: input.parentId,
@@ -56,13 +57,18 @@ export class BondingService {
       age_group: input.ageGroup ?? 'JUNIOR',
     });
     try {
-      const res = await fetch(`${this.baseUrl}/api/v2/gamification/internal/pairing-init`, {
+      const url = `${this.baseUrl}/api/v2/gamification/internal/pairing-init`;
+      this.logger.log(`[DEBUG] Calling Django endpoint: ${url}`);
+      const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
       });
+      this.logger.log(`[DEBUG] Django response status: ${res.status}`);
       if (!res.ok) {
         this.logger.warn(`pairing-init notify failed ${res.status}: ${await res.text()}`);
+      } else {
+        this.logger.log(`[DEBUG] pairing-init notify succeeded`);
       }
     } catch (err) {
       // Never block the pairing flow if the gamification service is down.

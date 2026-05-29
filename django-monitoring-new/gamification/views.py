@@ -23,7 +23,10 @@ from .models import (
     NotificationPolicy,
     Pairing,
     ParentAvatar,
+    Prize,
+    PrizeRedemption,
     SurpriseGift,
+    TimePurchase,
     VoiceClip,
     SafetyStatus,
     VaultStatus,
@@ -36,8 +39,11 @@ from .serializers import (
     NotificationPolicySerializer,
     PairingSerializer,
     ParentAvatarSerializer,
+    PrizeRedemptionSerializer,
+    PrizeSerializer,
     SurpriseGiftSerializer,
     TaskCompletionSerializer,
+    TimePurchaseSerializer,
     VoiceClipSerializer,
 )
 
@@ -55,22 +61,45 @@ def bonding_required(view_func):
     """
     @wraps(view_func)
     def wrapped(request, *args, **kwargs):
+        data = request.data if hasattr(request, 'data') else {}
         pairing_id = (
             kwargs.get('pairing_id')
             or request.query_params.get('pairing_id')
-            or request.data.get('pairing_id') if hasattr(request, 'data') else None
+            or data.get('pairing_id')
         )
-        if pairing_id is None:
+        if not pairing_id:
             return Response(
                 {'code': 'BONDING_NOT_ENABLED', 'detail': 'pairing_id required'},
                 status=status.HTTP_403_FORBIDDEN,
             )
         pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
-        if not pairing or not pairing.bonding_enabled:
-            return Response(
-                {'code': 'BONDING_NOT_ENABLED'},
-                status=status.HTTP_403_FORBIDDEN,
+        if not pairing:
+            # Auto-provision side-records for a not-yet-initialised pairing.
+            # Mirrors bonding_config()'s lazy-init so the first write action from
+            # the parent/child apps succeeds even when core-service never called
+            # internal/pairing-init. initialise_pairing() enables bonding.
+            parent_id = (
+                data.get('parent_id') or data.get('sender_id')
+                or request.query_params.get('parent_id') or 'unknown_parent'
             )
+            child_id = (
+                data.get('child_id') or data.get('recipient_id')
+                or request.query_params.get('child_id') or 'unknown_child'
+            )
+            age_group = (
+                data.get('age_group')
+                or request.query_params.get('age_group', 'JUNIOR')
+            )
+            pairing = services.initialise_pairing(
+                pairing_id, parent_id, child_id, age_group,
+            )
+        elif not pairing.bonding_enabled:
+            # Pairing exists but bonding was never switched on. This build
+            # enables bonding by default (initialise_pairing) and has no
+            # separate opt-in screen, so enable it on first feature use.
+            pairing.bonding_enabled = True
+            pairing.parent_bonding_v2_flag = True
+            pairing.save(update_fields=['bonding_enabled', 'parent_bonding_v2_flag'])
         request._pairing = pairing
         return view_func(request, *args, **kwargs)
     return wrapped
@@ -95,6 +124,22 @@ def internal_pairing_init(request):
 
 @api_view(['GET'])
 def bonding_config(request, pairing_id):
+    """Return bonding config for a pairing. Auto-initializes if pairing doesn't exist."""
+    # Check if pairing exists
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    
+    # If pairing doesn't exist, try to initialize it from core-service context
+    # This handles existing pairings created before gamification integration
+    if not pairing:
+        # For backward compatibility, try to get parent_id and child_id from query params
+        # If not available, use placeholder values - the pairing can be updated later
+        parent_id = request.query_params.get('parent_id', 'unknown_parent')
+        child_id = request.query_params.get('child_id', 'unknown_child')
+        age_group = request.query_params.get('age_group', 'JUNIOR')
+        
+        # Initialize the pairing with available data
+        pairing = services.initialise_pairing(pairing_id, parent_id, child_id, age_group)
+    
     return Response(services.bonding_config(pairing_id))
 
 
@@ -127,9 +172,28 @@ def vault_create(request):
     return Response(FamilyVaultSerializer(vault).data, status=201)
 
 
+@api_view(['POST'])
+def vault_configure(request):
+    """Parent sets/updates the active vault's reward, target and description
+    in place (BondTokens are preserved)."""
+    try:
+        vault = services.configure_active_vault(
+            pairing_id=request.data['pairing_id'],
+            description=request.data.get('description', ''),
+            target=request.data.get('target_bond_tokens', 50),
+            reward=request.data.get('real_world_reward', ''),
+        )
+    except (KeyError, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(FamilyVaultSerializer(vault).data)
+
+
 @api_view(['GET'])
 def vault_for_pairing(request, pairing_id):
-    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    if not pairing:
+        # Return empty response if pairing doesn't exist (handles pre-existing pairings)
+        return Response({'detail': 'no vault'}, status=404)
     vault = FamilyVault.objects.filter(
         pairing=pairing,
     ).exclude(status=VaultStatus.EXPIRED).order_by('-created_at').first()
@@ -359,9 +423,159 @@ def surprise_history(request, pairing_id):
 
 @api_view(['GET'])
 def streak_for_pairing(request, pairing_id):
-    pairing = get_object_or_404(Pairing, pairing_id=pairing_id)
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    if not pairing:
+        # Return empty response if pairing doesn't exist (handles pre-existing pairings)
+        return Response([])
     qs = FamilyStreak.objects.filter(pairing=pairing)
     return Response(FamilyStreakSerializer(qs, many=True).data)
+
+
+@api_view(['GET'])
+def score_for_pairing(request, pairing_id):
+    """Child's cumulative Stars and Gems totals for a pairing."""
+    return Response(services.child_score(pairing_id))
+
+
+# ---------------------------------------------------------------------------
+# Shop — wallet, time purchases, prizes
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+def wallet_for_pairing(request, pairing_id):
+    """Spendable Stars/Gems balance (earned minus shop spends)."""
+    return Response(services.child_wallet(pairing_id))
+
+
+# ── Time purchases ──────────────────────────────────────────────────────────
+
+@api_view(['POST'])
+def timepass_request(request):
+    """Child requests to spend Stars for temporary access to a blocked app."""
+    try:
+        tp = services.request_time_purchase(
+            pairing_id=request.data.get('pairing_id'),
+            device_id=request.data.get('device_id'),
+            package_name=request.data['package_name'],
+            app_name=request.data.get('app_name', ''),
+            minutes=int(request.data.get('minutes', 60)),
+        )
+    except (KeyError, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(TimePurchaseSerializer(tp).data, status=201)
+
+
+@api_view(['GET'])
+def timepass_for_pairing(request, pairing_id):
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    if not pairing:
+        return Response([])
+    qs = TimePurchase.objects.filter(pairing=pairing).order_by('-requested_at')[:100]
+    return Response(TimePurchaseSerializer(qs, many=True).data)
+
+
+@api_view(['POST'])
+def timepass_approve(request, purchase_id):
+    tp = services.approve_time_purchase(purchase_id)
+    return Response(TimePurchaseSerializer(tp).data)
+
+
+@api_view(['POST'])
+def timepass_deny(request, purchase_id):
+    tp = services.deny_time_purchase(purchase_id)
+    return Response(TimePurchaseSerializer(tp).data)
+
+
+# ── Prizes ──────────────────────────────────────────────────────────────────
+
+@api_view(['POST'])
+def prize_create(request):
+    """Parent defines a real-life prize priced in Gems."""
+    try:
+        prize = services.create_prize(
+            pairing_id=request.data['pairing_id'],
+            name=request.data['name'],
+            gem_cost=int(request.data.get('gem_cost', 1)),
+            description=request.data.get('description', ''),
+        )
+    except (KeyError, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(PrizeSerializer(prize).data, status=201)
+
+
+@api_view(['GET'])
+def prizes_for_pairing(request, pairing_id):
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    if not pairing:
+        return Response([])
+    qs = Prize.objects.filter(pairing=pairing, active=True).order_by('gem_cost')
+    return Response(PrizeSerializer(qs, many=True).data)
+
+
+@api_view(['POST'])
+def prize_deactivate(request, prize_id):
+    prize = get_object_or_404(Prize, id=prize_id)
+    prize.active = False
+    prize.save(update_fields=['active'])
+    return Response({'id': str(prize.id), 'active': False})
+
+
+@api_view(['POST'])
+def prize_redeem(request):
+    """Child redeems a prize, paying with Gems or Stars (1 gem = 1000 stars)."""
+    try:
+        red = services.redeem_prize(
+            pairing_id=request.data.get('pairing_id'),
+            prize_id=request.data['prize_id'],
+            currency=request.data.get('currency', 'GEMS'),
+        )
+    except (KeyError, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(PrizeRedemptionSerializer(red).data, status=201)
+
+
+@api_view(['GET'])
+def redemptions_for_pairing(request, pairing_id):
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    if not pairing:
+        return Response([])
+    qs = PrizeRedemption.objects.filter(pairing=pairing).order_by('-requested_at')[:100]
+    return Response(PrizeRedemptionSerializer(qs, many=True).data)
+
+
+@api_view(['POST'])
+def redemption_approve(request, redemption_id):
+    r = services.approve_redemption(redemption_id)
+    return Response(PrizeRedemptionSerializer(r).data)
+
+
+@api_view(['POST'])
+def redemption_deny(request, redemption_id):
+    r = services.deny_redemption(redemption_id)
+    return Response(PrizeRedemptionSerializer(r).data)
+
+
+@api_view(['POST'])
+def redemption_received(request, redemption_id):
+    r = services.mark_redemption_received(redemption_id)
+    return Response(PrizeRedemptionSerializer(r).data)
+
+
+@api_view(['POST'])
+def activity_complete(request):
+    """Reward the child for finishing a main activity (reading/drawing/fitness).
+
+    First completion of an activity that day grants 20 Stars; finishing all
+    three (first time) grants a bonus Gem; later completions grant no Stars but
+    have a slight chance of a Gem.
+    """
+    pairing_id = request.data.get('pairing_id')
+    child_id = request.data.get('child_id')
+    activity_type = request.data.get('activity_type')
+    if not (child_id and activity_type):
+        return Response({'detail': 'child_id and activity_type required'}, status=400)
+    result = services.record_activity_completion(pairing_id, child_id, activity_type)
+    return Response(result)
 
 
 @api_view(['POST'])

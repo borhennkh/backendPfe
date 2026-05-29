@@ -14,6 +14,7 @@ import { DeviceModule } from './modules/device/device.module';
 import { PairingModule } from './modules/pairing/pairing.module';
 import { BondingModule } from './modules/bonding/bonding.module';
 import { SecurityModule } from './infrastructure/security/security.module';
+import { AdminModule } from './modules/admin/admin.module';
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { SecurityModule } from './infrastructure/security/security.module';
     PairingModule,
     BondingModule,
     HealthModule,
+    AdminModule,
   ],
 })
 export class AppModule {}

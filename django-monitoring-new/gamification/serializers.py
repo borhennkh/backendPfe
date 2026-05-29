@@ -18,8 +18,11 @@ from .models import (
     Pairing,
     ParentAvatar,
     ParentPowerLog,
+    Prize,
+    PrizeRedemption,
     SurpriseGift,
     TaskCompletion,
+    TimePurchase,
     VoiceClip,
 )
 
@@ -127,6 +130,33 @@ class TaskCompletionSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaskCompletion
         fields = '__all__'
+
+
+class TimePurchaseSerializer(serializers.ModelSerializer):
+    is_active = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = TimePurchase
+        fields = [
+            'id', 'package_name', 'app_name', 'minutes', 'stars_cost',
+            'status', 'requested_at', 'approved_at', 'expires_at', 'is_active',
+        ]
+
+
+class PrizeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Prize
+        fields = ['id', 'name', 'description', 'gem_cost', 'active', 'created_at']
+
+
+class PrizeRedemptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PrizeRedemption
+        fields = [
+            'id', 'prize', 'prize_name', 'gem_cost', 'paid_currency',
+            'stars_spent', 'gems_spent', 'status',
+            'requested_at', 'approved_at', 'received_at',
+        ]
 
 
 class BondingConfigSerializer(serializers.Serializer):
