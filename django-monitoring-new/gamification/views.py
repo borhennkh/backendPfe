@@ -327,59 +327,6 @@ def kudos_unseen_count(request, recipient_id):
 
 
 # ---------------------------------------------------------------------------
-# Influence (Section 3.4)
-# ---------------------------------------------------------------------------
-
-@api_view(['GET'])
-def influence_for_parent(request, parent_id):
-    acct = services.current_influence(parent_id)
-    return Response({
-        'id': str(acct.id),
-        'parent_id': acct.parent_id,
-        'points': acct.points,
-        'spent_points': acct.spent_points,
-        'available_points': acct.available_points,
-        'week_of': str(acct.week_of),
-    })
-
-
-@api_view(['POST'])
-def influence_spend(request):
-    try:
-        log = services.spend_influence_power(
-            parent_id=request.data['parent_id'],
-            power_type=request.data['power_type'],
-        )
-    except ValidationError as exc:
-        return Response({'detail': str(exc)}, status=400)
-    return Response({
-        'id': str(log.id), 'power_type': log.power_type, 'week_of': str(log.week_of),
-    }, status=201)
-
-
-@api_view(['GET'])
-def influence_superpowers(request, parent_id):
-    return Response(services.list_available_superpowers(parent_id))
-
-
-@api_view(['POST'])
-def influence_grant(request):
-    """Internal — granted by activity-completion events / scheduler."""
-    acct = services.grant_influence_points(
-        request.data['parent_id'], int(request.data.get('amount', 1)),
-    )
-    return Response({'parent_id': acct.parent_id, 'points': acct.points})
-
-
-@api_view(['GET'])
-def influence_avatar(request, parent_id):
-    avatar = ParentAvatar.objects.filter(parent_id=parent_id).first()
-    if not avatar:
-        return Response({'detail': 'no avatar'}, status=404)
-    return Response(ParentAvatarSerializer(avatar).data)
-
-
-# ---------------------------------------------------------------------------
 # Surprise Cubby (Section 3.5)
 # ---------------------------------------------------------------------------
 

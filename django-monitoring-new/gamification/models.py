@@ -77,13 +77,6 @@ class StreakType(models.TextChoices):
     CO_ADVENTURE_WIN = 'CO_ADVENTURE_WIN', 'Co-Adventure Win'
 
 
-class PowerType(models.TextChoices):
-    STREAK_BOOST = 'STREAK_BOOST', 'Streak Boost'
-    GIFT_TIME = 'GIFT_TIME', 'Gift Time'
-    SURPRISE_CUBBY = 'SURPRISE_CUBBY', 'Surprise Cubby'
-    AVATAR_IN_STORY = 'AVATAR_IN_STORY', 'Avatar in Story'
-
-
 # ---------------------------------------------------------------------------
 # Pairing — minimal shadow record. The TypeScript core-service is the source
 # of truth for pairings; this row exists so gamification can foreign-key
@@ -235,48 +228,13 @@ class Kudos(models.Model):
 
 
 # ---------------------------------------------------------------------------
-# InfluenceAccount — weekly parent power budget. Resets every Monday 00:00 UTC.
+# Date helper (kept for general use; was the Influence weekly-budget anchor).
 # ---------------------------------------------------------------------------
 
 def _current_week_of(now=None) -> 'date':
     now = now or timezone.now()
     monday = now - timedelta(days=now.weekday())
     return monday.date()
-
-
-class InfluenceAccount(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    parent_id = models.CharField(max_length=64, db_index=True)
-    points = models.PositiveIntegerField(default=0)
-    week_of = models.DateField(default=_current_week_of)
-    spent_points = models.PositiveIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=['parent_id', 'week_of'], name='uniq_influence_parent_week'),
-        ]
-
-    @property
-    def available_points(self) -> int:
-        return max(0, self.points - self.spent_points)
-
-
-class ParentPowerLog(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    account = models.ForeignKey(InfluenceAccount, on_delete=models.CASCADE, related_name='power_logs')
-    power_type = models.CharField(max_length=24, choices=PowerType.choices)
-    used_at = models.DateTimeField(auto_now_add=True)
-    week_of = models.DateField(default=_current_week_of)
-
-    class Meta:
-        constraints = [
-            # DB-level guard against double-spend race conditions.
-            models.UniqueConstraint(
-                fields=['account', 'power_type', 'week_of'],
-                name='uniq_power_account_type_week',
-            ),
-        ]
 
 
 # ---------------------------------------------------------------------------

@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Optional
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -24,14 +24,11 @@ from .models import (
     FamilyVault,
     FamilyVaultContribution,
     GiftStatus,
-    InfluenceAccount,
     Kudos,
     KudosType,
     NotificationPolicy,
     Pairing,
     ParentAvatar,
-    ParentPowerLog,
-    PowerType,
     Prize,
     PrizeRedemption,
     PrizeRedemptionStatus,
@@ -44,7 +41,6 @@ from .models import (
     TimePurchaseStatus,
     VaultStatus,
     VoiceClip,
-    _current_week_of,
 )
 
 
@@ -54,15 +50,6 @@ TOKEN_GRANT = {
     StreakType.KINDNESS_ACT: 1,   # capped 3/day
     StreakType.CO_ADVENTURE_WIN: 5,
 }
-
-# Influence point costs per superpower (Section 3.4)
-POWER_COST = {
-    PowerType.STREAK_BOOST: 15,
-    PowerType.GIFT_TIME: 10,
-    PowerType.SURPRISE_CUBBY: 5,
-    PowerType.AVATAR_IN_STORY: 20,
-}
-
 
 # ---------------------------------------------------------------------------
 # Pairing initialisation — called from core-service on pairing creation.
@@ -89,9 +76,6 @@ def initialise_pairing(
         print(f"[DEBUG] Pairing created={created}, bonding_enabled={pairing.bonding_enabled}")
         # Always (re)ensure the side-records exist; create_or_get keeps it safe.
         NotificationPolicy.objects.get_or_create(pairing=pairing)
-        InfluenceAccount.objects.get_or_create(
-            parent_id=parent_id, week_of=_current_week_of(),
-        )
         for stype in (StreakType.SYNC_DAY, StreakType.KINDNESS_ACT, StreakType.CO_ADVENTURE_WIN):
             FamilyStreak.objects.get_or_create(pairing=pairing, streak_type=stype)
         if created:
@@ -582,67 +566,6 @@ def unseen_kudos_count(recipient_id: str) -> int:
         recipient_id=recipient_id, seen_at__isnull=True,
         safety_status=SafetyStatus.APPROVED,
     ).count()
-
-
-# ---------------------------------------------------------------------------
-# Influence & Superpowers
-# ---------------------------------------------------------------------------
-
-def current_influence(parent_id: str) -> InfluenceAccount:
-    week = _current_week_of()
-    acct, _ = InfluenceAccount.objects.get_or_create(parent_id=parent_id, week_of=week)
-    return acct
-
-
-def grant_influence_points(parent_id: str, amount: int) -> InfluenceAccount:
-    acct = current_influence(parent_id)
-    acct.points = acct.points + amount
-    acct.save(update_fields=['points'])
-    return acct
-
-
-def spend_influence_power(parent_id: str, power_type: str) -> ParentPowerLog:
-    """Spend Influence on a superpower. Uniqueness enforced at DB layer."""
-    if power_type not in POWER_COST:
-        raise ValidationError(f'Unknown power: {power_type}')
-    cost = POWER_COST[power_type]
-    with transaction.atomic():
-        acct = InfluenceAccount.objects.select_for_update().get_or_create(
-            parent_id=parent_id, week_of=_current_week_of(),
-        )[0]
-        if acct.available_points < cost:
-            raise ValidationError('Not enough Influence Points.')
-        try:
-            log = ParentPowerLog.objects.create(
-                account=acct, power_type=power_type, week_of=acct.week_of,
-            )
-        except IntegrityError as exc:
-            raise ValidationError('Power already used this week.') from exc
-        acct.spent_points = acct.spent_points + cost
-        acct.save(update_fields=['spent_points'])
-    return log
-
-
-def list_available_superpowers(parent_id: str) -> dict:
-    acct = current_influence(parent_id)
-    used = set(
-        ParentPowerLog.objects.filter(account=acct, week_of=acct.week_of)
-        .values_list('power_type', flat=True)
-    )
-    return {
-        'week_of': str(acct.week_of),
-        'available_points': acct.available_points,
-        'powers': [
-            {
-                'power_type': p,
-                'cost': POWER_COST[p],
-                'used': p in used,
-                'affordable': acct.available_points >= POWER_COST[p] and p not in used,
-            }
-            for p in [PowerType.STREAK_BOOST, PowerType.GIFT_TIME,
-                      PowerType.SURPRISE_CUBBY, PowerType.AVATAR_IN_STORY]
-        ],
-    }
 
 
 # ---------------------------------------------------------------------------

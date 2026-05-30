@@ -6,10 +6,9 @@ Jobs:
 
   1. evaluate_sync_day_streak     — both apps opened same UTC day
   2. evaluate_family_vault_reminders — escalating push on stale COMPLETE vaults
-  3. reset_influence_points       — Monday 00:00 UTC reset
-  4. evaluate_streak_breaks       — break streaks idle > 2d (with grace)
-  5. notify_parent_nudge          — daily kudos prompt if parent silent
-  6. evaluate_kindness_chain      — daily kindness tally → BondToken (cap 3)
+  3. evaluate_streak_breaks       — break streaks idle > 2d (with grace)
+  4. notify_parent_nudge          — daily kudos prompt if parent silent
+  5. evaluate_kindness_chain      — daily kindness tally → BondToken (cap 3)
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ from .models import (
     FamilyStreak,
     FamilyVault,
     FamilyVaultContribution,
-    InfluenceAccount,
     Kudos,
     NotificationPolicy,
     OfflineGraceLog,
@@ -32,7 +30,6 @@ from .models import (
     Role,
     StreakType,
     VaultStatus,
-    _current_week_of,
 )
 from .services import grant_bond_tokens, _bump_streak
 
@@ -105,29 +102,6 @@ def evaluate_family_vault_reminders(now=None) -> int:
         log.info('vault %s reminder stage=%s', vault.id, stage)
         queued += 1
     return queued
-
-
-# ---------------------------------------------------------------------------
-# Job 3 — Influence reset
-# ---------------------------------------------------------------------------
-
-def reset_influence_points(now=None) -> int:
-    """Monday rollover. Creates a fresh InfluenceAccount row per parent."""
-    now = now or timezone.now()
-    if now.weekday() != 0:  # only Mondays — caller can also force
-        return 0
-    week = _current_week_of(now)
-    parents = Pairing.objects.values_list('parent_id', flat=True).distinct()
-    created = 0
-    for pid in parents:
-        _, was_created = InfluenceAccount.objects.get_or_create(
-            parent_id=pid, week_of=week,
-            defaults={'points': 0, 'spent_points': 0},
-        )
-        if was_created:
-            created += 1
-    log.info('influence reset: created %d new weekly accounts', created)
-    return created
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +206,6 @@ def run_all(now=None) -> dict:
     return {
         'sync_day': evaluate_sync_day_streak(now),
         'vault_reminders': evaluate_family_vault_reminders(now),
-        'influence_reset': reset_influence_points(now),
         'streak_breaks': evaluate_streak_breaks(now),
         'parent_nudge': notify_parent_nudge(now),
         'kindness_chain': evaluate_kindness_chain(now),

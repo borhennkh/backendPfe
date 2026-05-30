@@ -33,13 +33,6 @@ urlpatterns = [
     path('kudos/<uuid:kudos_id>/seen', views.kudos_seen, name='kudos-seen'),
     path('kudos/<str:pairing_id>', views.kudos_for_pairing, name='kudos-for-pairing'),
 
-    # Influence - static routes precede catch-all <str:parent_id>.
-    path('influence/spend', views.influence_spend, name='influence-spend'),
-    path('influence/grant', views.influence_grant, name='influence-grant'),
-    path('influence/superpowers/<str:parent_id>', views.influence_superpowers, name='influence-superpowers'),
-    path('influence/avatar/<str:parent_id>', views.influence_avatar, name='influence-avatar'),
-    path('influence/<str:parent_id>', views.influence_for_parent, name='influence-for-parent'),
-
     # Surprise Cubby
     path('surprise', views.surprise_send, name='surprise-send'),
     path('surprise/history/<str:pairing_id>', views.surprise_history, name='surprise-history'),

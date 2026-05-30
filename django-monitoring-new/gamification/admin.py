@@ -5,13 +5,11 @@ from .models import (
     FamilyStreak,
     FamilyVault,
     FamilyVaultContribution,
-    InfluenceAccount,
     Kudos,
     NotificationPolicy,
     OfflineGraceLog,
     Pairing,
     ParentAvatar,
-    ParentPowerLog,
     SurpriseGift,
     TaskCompletion,
     VoiceClip,
@@ -20,7 +18,7 @@ from .models import (
 
 for model in (
     Pairing, FamilyVault, FamilyVaultContribution, CoAdventure, Kudos,
-    InfluenceAccount, ParentPowerLog, SurpriseGift, FamilyStreak,
+    SurpriseGift, FamilyStreak,
     ParentAvatar, VoiceClip, NotificationPolicy, OfflineGraceLog,
     TaskCompletion,
 ):

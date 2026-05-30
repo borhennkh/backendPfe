@@ -11,13 +11,11 @@ from .models import (
     FamilyStreak,
     FamilyVault,
     FamilyVaultContribution,
-    InfluenceAccount,
     Kudos,
     NotificationPolicy,
     OfflineGraceLog,
     Pairing,
     ParentAvatar,
-    ParentPowerLog,
     Prize,
     PrizeRedemption,
     SurpriseGift,
@@ -71,20 +69,6 @@ class KudosSerializer(serializers.ModelSerializer):
         model = Kudos
         fields = '__all__'
         read_only_fields = ['safety_status', 'seen_at', 'sent_at']
-
-
-class InfluenceAccountSerializer(serializers.ModelSerializer):
-    available_points = serializers.IntegerField(read_only=True)
-
-    class Meta:
-        model = InfluenceAccount
-        fields = ['id', 'parent_id', 'points', 'spent_points', 'available_points', 'week_of', 'created_at']
-
-
-class ParentPowerLogSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ParentPowerLog
-        fields = ['id', 'power_type', 'used_at', 'week_of']
 
 
 class SurpriseGiftSerializer(serializers.ModelSerializer):
