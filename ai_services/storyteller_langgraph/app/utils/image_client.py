@@ -13,7 +13,12 @@ NEGATIVE_PROMPT = (
 )
 
 
-def generate_image(prompt: str, control_image_b64: str, max_attempts: int = 2) -> str:
+def generate_image(
+    prompt: str,
+    control_image_b64: str,
+    max_attempts: int = 2,
+    controlnet_scale: float = 0.9,
+) -> str:
     endpoint = os.environ.get("HF_API_URL", "")
     if not endpoint:
         logger.warning("HF_API_URL not set — returning empty image")
@@ -30,6 +35,7 @@ def generate_image(prompt: str, control_image_b64: str, max_attempts: int = 2) -
                         "prompt": prompt,
                         "negative_prompt": NEGATIVE_PROMPT,
                         "control_image": control_image_b64,
+                        "controlnet_conditioning_scale": controlnet_scale,
                     },
                 )
             if not response.is_success:

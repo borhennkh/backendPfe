@@ -1,8 +1,35 @@
 import logging
 from app.state import BeatState
 from app.utils.image_client import generate_image, load_template
+from app.utils.groq_client import caption_sketch
 
 logger = logging.getLogger(__name__)
+
+
+_STYLE_MODIFIERS = {
+    "watercolor": "watercolor painting, soft brush strokes, paper texture, gentle wash colors, ",
+    "anime":      "anime style, cel shading, bold outlines, expressive eyes, studio ghibli inspired, ",
+    "cartoon":    "cartoon illustration, bold black outlines, flat saturated colors, ",
+    "realistic":  "semi-realistic digital painting, detailed lighting, textured surfaces, ",
+}
+
+# Per-style ControlNet conditioning weight: tighter for line-art styles that
+# benefit from preserving the child's sketch; looser for painterly styles that
+# need room to reinterpret the lines as brush strokes / fur / lighting.
+_STYLE_CONTROLNET_SCALE = {
+    "watercolor": 0.6,
+    "anime":      1.0,
+    "cartoon":    1.0,
+    "realistic":  0.5,
+}
+
+
+def _style_modifier(style: str) -> str:
+    return _STYLE_MODIFIERS.get(style, _STYLE_MODIFIERS["cartoon"])
+
+
+def _style_controlnet_scale(style: str) -> float:
+    return _STYLE_CONTROLNET_SCALE.get(style, 0.9)
 
 
 def scene_director_node(state: BeatState) -> dict:
@@ -53,17 +80,34 @@ def generate_drawing_image(
     task_description: str,
     characters: list,
     setting: str,
+    style: str = "cartoon",
 ) -> dict:
     """Generate an AI image from a child's sketch (sketch = ControlNet conditioning image)."""
-    prompt = _build_drawing_prompt(task_description, characters, setting)
-    image_b64 = generate_image(prompt, sketch_b64)
+    if task_description:
+        prompt = _build_drawing_prompt(task_description, characters, setting, style)
+    else:
+        caption = caption_sketch(sketch_b64)
+        prompt  = _build_free_drawing_prompt(caption, style)
+
+    image_b64 = generate_image(prompt, sketch_b64, controlnet_scale=_style_controlnet_scale(style))
     return {
         "generated_image_b64": image_b64,
         "image_status": "ready" if image_b64 else "failed",
     }
 
 
-def _build_drawing_prompt(task_description: str, characters: list, setting: str) -> str:
+def _build_free_drawing_prompt(caption: str, style: str = "cartoon") -> str:
+    content = caption if caption else "colorful characters and shapes"
+    return (
+        f"{_style_modifier(style)}"
+        "masterpiece, best quality, highly detailed, children's book digital illustration, "
+        "vibrant colors, soft warm lighting, cute expressive characters, magical atmosphere, "
+        f"sharp focus, professional art, {content}, "
+        "colorful, playful, safe for children, 2D flat art style"
+    )
+
+
+def _build_drawing_prompt(task_description: str, characters: list, setting: str, style: str = "cartoon") -> str:
     char_visuals = []
     for c in characters[:2]:
         name = c.get("name", "")
@@ -75,6 +119,7 @@ def _build_drawing_prompt(task_description: str, characters: list, setting: str)
     char_str = " | ".join(char_visuals)
 
     return (
+        f"{_style_modifier(style)}"
         "masterpiece, best quality, highly detailed, children's book digital illustration, "
         "vibrant colors, soft warm lighting, cute expressive characters, magical atmosphere, "
         f"sharp focus, professional art, {setting or 'magical world'}, "

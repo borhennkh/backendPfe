@@ -18,6 +18,13 @@ export const validationSchema = Joi.object({
   KEYCLOAK_JWKS_URI: Joi.string().uri().required(),
   JWT_AUDIENCE: Joi.string().required(),
 
+  // Keycloak admin (server-side registration)
+  KEYCLOAK_BASE_URL: Joi.string().uri().required(),
+  KEYCLOAK_REALM: Joi.string().required(),
+  KEYCLOAK_ADMIN: Joi.string().required(),
+  KEYCLOAK_ADMIN_PASSWORD: Joi.string().required(),
+  KEYCLOAK_PARENT_ROLE: Joi.string().default('PARENT'),
+
   // CORS — comma-separated list of allowed origins, e.g. "http://localhost:3001,https://app.example.com"
   CORS_ORIGINS: Joi.string().required(),
 

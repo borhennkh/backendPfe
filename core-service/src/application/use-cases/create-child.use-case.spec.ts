@@ -75,10 +75,12 @@ describe('CreateChildUseCase', () => {
 
     childRepo = {
       existsByParentIdAndName: jest.fn().mockResolvedValue(false),
+      existsByParentIdAndNameExcept: jest.fn().mockResolvedValue(false),
       findByParentId: jest.fn(),
       findByIdAndParentId: jest.fn(),
       save: jest.fn().mockResolvedValue(makeChild()),
       activateById: jest.fn(),
+      updateById: jest.fn(),
     };
 
     eventBus = {

@@ -21,8 +21,14 @@ export class OrchestratorController {
     const session = await this.orchestratorService.startSession({
       config_id: body.config_id,
       child_id: body.child_id,
-      theme: body.theme,
-      selected_species: body.selected_species,
+      // New variety fields
+      story_world: body.story_world ?? body.theme ?? '',
+      narrative_tone: body.narrative_tone ?? body.theme ?? '',
+      selected_characters: body.selected_characters ?? body.selected_species ?? [],
+      story_mood: body.story_mood ?? 'Adventurous & Exciting',
+      // Legacy fields (kept for backward compat with old clients)
+      theme: body.theme ?? body.narrative_tone ?? '',
+      selected_species: body.selected_species ?? body.selected_characters ?? [],
       character_count: body.character_count,
       value_focus: body.value_focus,
       age_group: body.age_group,
@@ -108,11 +114,16 @@ export class OrchestratorController {
     return this.orchestratorService.getWorldState(id);
   }
 
+  @Post('free-drawing')
+  async submitFreeDrawing(@Body() body: { sketch_b64: string; style?: string }) {
+    return this.orchestratorService.submitFreeDrawing(body.sketch_b64, body.style ?? 'cartoon');
+  }
+
   @Post(':id/drawing')
   async submitDrawing(
     @Param('id') id: string,
-    @Body() body: { sketch_b64: string },
+    @Body() body: { sketch_b64: string; style?: string },
   ) {
-    return this.orchestratorService.submitDrawing(id, body.sketch_b64);
+    return this.orchestratorService.submitDrawing(id, body.sketch_b64, body.style ?? 'cartoon');
   }
 }

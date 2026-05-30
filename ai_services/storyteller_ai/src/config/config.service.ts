@@ -11,11 +11,19 @@ export class ConfigService {
   ) {}
 
   async createConfig(data: Partial<ParentDailyConfig>): Promise<ParentDailyConfig> {
-    const config = this.configRepo.create({
+    // Keep legacy fields in sync so sport/scene services keep working without change
+    const resolved: Partial<ParentDailyConfig> = {
       ...data,
       status: 'pending',
       config_date: new Date(),
-    });
+    };
+    if (data.narrative_tone && !data.active_theme) {
+      resolved.active_theme = data.narrative_tone;
+    }
+    if (data.selected_characters?.length && !data.selected_species?.length) {
+      resolved.selected_species = data.selected_characters;
+    }
+    const config = this.configRepo.create(resolved);
     return await this.configRepo.save(config);
   }
 

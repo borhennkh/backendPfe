@@ -79,6 +79,34 @@ def _parse_retry_after(exc: Exception) -> float | None:
 
 # ── Main chat function ─────────────────────────────────────────────────────────
 
+def caption_sketch(sketch_b64: str) -> str:
+    """LLaMA-4 Scout Vision describes what a child drew. Returns empty string on failure → caller uses style-only fallback."""
+    client = get_client()
+    try:
+        response = client.chat.completions.create(
+            model="meta-llama/llama-4-scout-17b-16e-instruct",
+            messages=[{
+                "role": "user",
+                "content": [
+                    {"type": "image_url",
+                     "image_url": {"url": f"data:image/png;base64,{sketch_b64}"}},
+                    {"type": "text",
+                     "text": (
+                         "This is a child's hand-drawn sketch on white paper. "
+                         "List what is drawn in 3-8 words, objects only, no explanation. "
+                         "Example reply: 'a cat, a house, a rainbow'. "
+                         "If purely abstract, reply: 'colorful abstract shapes'."
+                     )},
+                ],
+            }],
+            max_tokens=60,
+        )
+        return (response.choices[0].message.content or "").strip()
+    except Exception as exc:
+        logger.warning(f"caption_sketch failed: {exc}")
+        return ""
+
+
 def chat(system: str, user: str, json_mode: bool = False, max_attempts: int = 6) -> str | dict:
     client    = get_client()
     estimated = _estimate_tokens(system, user)

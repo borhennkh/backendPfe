@@ -212,13 +212,22 @@ def get_blocked_attempts(request, device_id):
         timestamp__gte=start,
     ).order_by('-timestamp')
 
+    icon_map: dict[str, str | None] = {}
+    if isinstance(device.installed_apps, list):
+        for entry in device.installed_apps:
+            pkg  = entry.get('package_name') or entry.get('packageName')
+            icon = entry.get('icon') or entry.get('iconBase64')
+            if pkg and icon:
+                icon_map[pkg] = icon
+
     attempts = []
     for row in rows:
         attempts.append({
             'package_name': row.package_name,
-            'app_name': row.app_name,
-            'timestamp': int(row.timestamp.timestamp() * 1000),
-            'reason': row.reason,
+            'app_name':     row.app_name,
+            'timestamp':    int(row.timestamp.timestamp() * 1000),
+            'reason':       row.reason,
+            'icon':         icon_map.get(row.package_name),
         })
 
     return Response({'attempts': attempts})

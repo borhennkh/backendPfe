@@ -10,6 +10,12 @@ import { LangGraphClientService } from './langgraph-client.service';
 export interface CreateSessionInput {
   config_id: string;
   child_id: string;
+  // New variety fields
+  story_world: string;
+  narrative_tone: string;
+  selected_characters: string[];
+  story_mood: string;
+  // Legacy fields kept for backward compat
   theme: string;
   selected_species: string[];
   character_count: number;
@@ -50,7 +56,7 @@ export class OrchestratorService {
   // ── Session creation ──────────────────────────────────────────────────────────
 
   async startSession(input: CreateSessionInput): Promise<StorySession> {
-    this.logger.log(`Starting session for child ${input.child_id}, theme: ${input.theme}`);
+    this.logger.log(`Starting session for child ${input.child_id}, world: ${input.story_world ?? input.theme}, tone: ${input.narrative_tone ?? ''}`);
 
     const session = await this.sessionRepo.save(
       this.sessionRepo.create({
@@ -69,7 +75,9 @@ export class OrchestratorService {
     const worldState = await this.worldStateRepo.save(
       this.worldStateRepo.create({
         session_id: session.id,
-        theme: input.theme,
+        theme: input.story_world
+        ? `${input.story_world} — ${input.narrative_tone}`
+        : input.theme,
         characters: [],
         setting: '',
         plot_so_far: '',
@@ -99,8 +107,18 @@ export class OrchestratorService {
       const effectiveCharacterCount = needsInteraction ? Math.max(input.character_count, 2) : input.character_count;
 
       const blueprint = await this.langGraph.generateBlueprint({
-        theme: input.theme,
-        selected_species: input.selected_species,
+        // New richer fields
+        story_world: input.story_world,
+        narrative_tone: input.narrative_tone,
+        selected_characters: input.selected_characters,
+        story_mood: input.story_mood,
+        // Legacy fields for Python backward compat
+        theme: input.story_world
+          ? `${input.story_world} — ${input.narrative_tone}`
+          : input.theme,
+        selected_species: input.selected_characters?.length
+          ? input.selected_characters
+          : input.selected_species,
         character_count: effectiveCharacterCount,
         value_focus: input.value_focus,
         age_group: input.age_group,
@@ -499,6 +517,7 @@ export class OrchestratorService {
   async submitDrawing(
     sessionId: string,
     sketchB64: string,
+    style: string = 'cartoon',
   ): Promise<{ generated_image_b64: string; image_status: string; drawing_task: string }> {
     const session = await this.sessionRepo.findOne({ where: { id: sessionId } });
     if (!session) throw new NotFoundException(`Session ${sessionId} not found`);
@@ -512,16 +531,31 @@ export class OrchestratorService {
         ? `Draw ${chars[0].name} the ${chars[0].species}!`
         : 'Draw your favorite story character!';
 
-    this.logger.log(`[${sessionId}] Generating drawing image — task: ${drawingTask}`);
+    this.logger.log(`[${sessionId}] Generating drawing image — style: ${style} task: ${drawingTask}`);
 
     const result = await this.langGraph.generateDrawingImage({
       sketch_b64:       sketchB64,
       task_description: drawingTask,
       characters:       chars,
       setting:          worldState.setting,
+      style,
     });
 
     return { ...result, drawing_task: drawingTask };
+  }
+
+  async submitFreeDrawing(
+    sketchB64: string,
+    style: string = 'cartoon',
+  ): Promise<{ generated_image_b64: string; image_status: string }> {
+    this.logger.log(`Generating free-mode drawing image — style: ${style}`);
+    return this.langGraph.generateDrawingImage({
+      sketch_b64:       sketchB64,
+      task_description: '',
+      characters:       [],
+      setting:          '',
+      style,
+    });
   }
 
   // ── Read methods ──────────────────────────────────────────────────────────────

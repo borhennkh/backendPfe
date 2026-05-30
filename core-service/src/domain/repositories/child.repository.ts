@@ -11,6 +11,13 @@ export interface CreateChildParams {
   status: ChildStatus;
 }
 
+export interface UpdateChildParams {
+  childId: string;
+  name?: string;
+  age?: number;
+  avatarId?: AvatarId;
+}
+
 export interface FindChildrenParams {
   parentId: string;
   limit?: number;
@@ -19,6 +26,11 @@ export interface FindChildrenParams {
 
 export interface ChildRepository {
   existsByParentIdAndName(parentId: string, name: string): Promise<boolean>;
+  existsByParentIdAndNameExcept(
+    parentId: string,
+    name: string,
+    excludeChildId: string,
+  ): Promise<boolean>;
   findByParentId(params: FindChildrenParams): Promise<Child[]>;
   /** Returns the child only if it belongs to the given parent; null otherwise. */
   findByIdAndParentId(childId: string, parentId: string): Promise<Child | null>;
@@ -29,6 +41,8 @@ export interface ChildRepository {
    * Pass manager to participate in an existing transaction.
    */
   activateById(childId: string, manager?: EntityManager): Promise<void>;
+  /** Patch the mutable fields of a child profile. Pass manager to join a transaction. */
+  updateById(params: UpdateChildParams, manager?: EntityManager): Promise<Child>;
 }
 
 export const CHILD_REPOSITORY = Symbol('ChildRepository');

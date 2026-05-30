@@ -45,8 +45,9 @@ export const EXERCISE_POOL: ExerciseDefinition[] = [
   },
 ];
 
-// Story-themed exercise display names keyed by ParentDailyConfig.active_theme
+// Story-themed exercise display names keyed by narrative_tone (new) or active_theme (legacy)
 export const THEME_EXERCISE_NAMES: Record<string, Record<string, string>> = {
+  // Legacy theme keys (kept for backward compat with old configs)
   Mischief: {
     jumping_jack: 'Mischief Leaps',
     squat: 'Sneaky Crouch',
@@ -62,10 +63,57 @@ export const THEME_EXERCISE_NAMES: Record<string, Record<string, string>> = {
     squat: 'Hero Stance',
     sumo_high_pull: 'Warrior Pull',
   },
+  // 'Facing Fear' covers both legacy and new tone key (same name, no duplicate needed)
   'Facing Fear': {
     jumping_jack: 'Fear Crusher Jumps',
     squat: 'Warrior Squat',
     sumo_high_pull: 'Champion Pull',
+  },
+  // New narrative_tone keys
+  'Discovery & Wonder': {
+    jumping_jack: 'Explorer Jumps',
+    squat: 'Mountain Sit',
+    sumo_high_pull: 'Treasure Pull',
+  },
+  'Courage & Bravery': {
+    jumping_jack: 'Brave Jumps',
+    squat: 'Hero Stance',
+    sumo_high_pull: 'Warrior Pull',
+  },
+  'Mischief & Playfulness': {
+    jumping_jack: 'Mischief Leaps',
+    squat: 'Sneaky Crouch',
+    sumo_high_pull: 'Trickster Lift',
+  },
+  'Friendship & Teamwork': {
+    jumping_jack: 'Team Jumps',
+    squat: 'Friendship Squat',
+    sumo_high_pull: 'Together Pull',
+  },
+  'Mystery & Puzzle-Solving': {
+    jumping_jack: 'Detective Hops',
+    squat: 'Thinking Crouch',
+    sumo_high_pull: 'Clue Pull',
+  },
+  'Kindness & Empathy': {
+    jumping_jack: 'Kindness Leaps',
+    squat: 'Gentle Squat',
+    sumo_high_pull: 'Caring Pull',
+  },
+  Resilience: {
+    jumping_jack: 'Comeback Jumps',
+    squat: 'Strong Stance',
+    sumo_high_pull: 'Never-Give-Up Pull',
+  },
+  Curiosity: {
+    jumping_jack: 'Wonder Hops',
+    squat: 'Explorer Sit',
+    sumo_high_pull: 'Discovery Pull',
+  },
+  'Grand Adventure': {
+    jumping_jack: 'Quest Leaps',
+    squat: 'Hero Stance',
+    sumo_high_pull: 'Adventure Pull',
   },
 };
 

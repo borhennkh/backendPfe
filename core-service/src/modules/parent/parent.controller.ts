@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Req,
   UseGuards,
@@ -15,11 +16,17 @@ import { CreateChildUseCase } from '../../application/use-cases/create-child.use
 import { GetParentProfileUseCase } from '../../application/use-cases/get-parent-profile.use-case';
 import { InitiatePairingSessionUseCase } from '../../application/use-cases/initiate-pairing-session.use-case';
 import { GetPairingStatusUseCase } from '../../application/use-cases/get-pairing-status.use-case';
+import { UpdateChildUseCase } from '../../application/use-cases/update-child.use-case';
+import { UpdateParentProfileUseCase } from '../../application/use-cases/update-parent-profile.use-case';
+import { ChangeParentPasswordUseCase } from '../../application/use-cases/change-parent-password.use-case';
 import type { Parent } from '../../domain/entities/parent.entity';
 import type { Child } from '../../domain/entities/child.entity';
 import { ChildResponseDto } from '../../common/dto/child-response.dto';
 import { ParentResponseDto } from '../../common/dto/parent-response.dto';
 import { CreateChildDto } from '../../common/dto/create-child.dto';
+import { UpdateChildDto } from '../../common/dto/update-child.dto';
+import { UpdateParentProfileDto } from '../../common/dto/update-parent-profile.dto';
+import { ChangeParentPasswordDto } from '../../common/dto/change-parent-password.dto';
 import type { AuthenticatedRequest } from '../../common/interfaces/authenticated-request.interface';
 
 @Controller('parent')
@@ -27,8 +34,11 @@ export class ParentController {
   constructor(
     private readonly getParentProfileUseCase: GetParentProfileUseCase,
     private readonly createChildUseCase: CreateChildUseCase,
+    private readonly updateChildUseCase: UpdateChildUseCase,
     private readonly initiatePairingSessionUseCase: InitiatePairingSessionUseCase,
     private readonly getPairingStatusUseCase: GetPairingStatusUseCase,
+    private readonly updateParentProfileUseCase: UpdateParentProfileUseCase,
+    private readonly changeParentPasswordUseCase: ChangeParentPasswordUseCase,
   ) {}
 
   @Get('me')
@@ -41,6 +51,34 @@ export class ParentController {
     return this.toParentResponse(parent);
   }
 
+  @Patch('me/profile')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async updateMyProfile(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateParentProfileDto,
+  ): Promise<void> {
+    await this.updateParentProfileUseCase.execute({
+      keycloakUserId: req.user.sub,
+      firstName: dto.firstName,
+    });
+  }
+
+  @Post('me/password')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async changeMyPassword(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ChangeParentPasswordDto,
+  ): Promise<void> {
+    await this.changeParentPasswordUseCase.execute({
+      keycloakUserId: req.user.sub,
+      username: req.user.preferredUsername,
+      currentPassword: dto.currentPassword,
+      newPassword: dto.newPassword,
+    });
+  }
+
   @Post('me/children')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
@@ -51,6 +89,25 @@ export class ParentController {
     const child = await this.createChildUseCase.execute({
       keycloakId: req.user.sub,
       username: req.user.preferredUsername,
+      name: dto.name,
+      age: dto.age,
+      avatarId: dto.avatarId,
+    });
+    return this.toChildResponse(child);
+  }
+
+  @Patch('me/children/:childId')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async updateChild(
+    @Req() req: AuthenticatedRequest,
+    @Param('childId') childId: string,
+    @Body() dto: UpdateChildDto,
+  ): Promise<ChildResponseDto> {
+    const child = await this.updateChildUseCase.execute({
+      keycloakId: req.user.sub,
+      username: req.user.preferredUsername,
+      childId,
       name: dto.name,
       age: dto.age,
       avatarId: dto.avatarId,

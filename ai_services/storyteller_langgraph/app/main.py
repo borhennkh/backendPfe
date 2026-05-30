@@ -61,9 +61,10 @@ class BeatImageRequest(BaseModel):
 
 class DrawingImageRequest(BaseModel):
     sketch_b64:       str
-    task_description: str
+    task_description: str = ""
     characters:       List[dict] = []
     setting:          str = ""
+    style:            str = "cartoon"
 
 
 # ── App ───────────────────────────────────────────────────────────────────────
@@ -191,7 +192,7 @@ def generate_drawing_image_endpoint(body: DrawingImageRequest):
     The sketch is used as the ControlNet conditioning image (replaces the beat template).
     Returns {generated_image_b64, image_status}.
     """
-    logger.info(f"POST /generate-drawing-image task={body.task_description[:60]}")
+    logger.info(f"POST /generate-drawing-image style={body.style} task={body.task_description[:60]}")
     try:
         with _gpu_lock:
             result = generate_drawing_image(
@@ -199,6 +200,7 @@ def generate_drawing_image_endpoint(body: DrawingImageRequest):
                 task_description=body.task_description,
                 characters=body.characters,
                 setting=body.setting,
+                style=body.style,
             )
         return result
     except Exception as exc:

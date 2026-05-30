@@ -30,6 +30,19 @@ export class ParentDailyConfig {
   @Column()
   value_focus: string;
 
+  // ── New variety fields (added in variety expansion) ──────────────────────
+  @Column({ nullable: true })
+  story_world: string;
+
+  @Column({ nullable: true })
+  narrative_tone: string;
+
+  @Column({ nullable: true })
+  story_mood: string;
+
+  @Column('text', { array: true, nullable: true })
+  selected_characters: string[];
+
   @Column({ default: '4-6' })
   age_group: string; // "4-6" | "7-9" | "10-12"
 

@@ -50,6 +50,12 @@ services:
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/kids-app/protocol/openid-connect/certs
       KEYCLOAK_ISSUER: http://${machine_ip}:8080/realms/kids-app
       JWT_AUDIENCE: account
+      # Server-side Keycloak admin access for parent registration via POST /auth/register
+      KEYCLOAK_BASE_URL: http://keycloak:8080
+      KEYCLOAK_REALM: kids-app
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KEYCLOAK_PARENT_ROLE: PARENT
     ports:
       - "3000:3000"
 

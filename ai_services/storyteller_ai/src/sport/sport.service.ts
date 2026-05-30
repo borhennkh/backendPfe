@@ -86,7 +86,7 @@ export class SportService {
           const config = await this.configRepo.findOne({
             where: { id: storySession.config_id },
           });
-          storyTheme = config?.active_theme ?? null;
+          storyTheme = config?.narrative_tone ?? config?.active_theme ?? null;
 
           if (storyTheme && THEME_EXERCISE_NAMES[storyTheme]?.[exercise.id]) {
             displayName = THEME_EXERCISE_NAMES[storyTheme][exercise.id];

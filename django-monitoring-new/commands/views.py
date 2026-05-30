@@ -1,8 +1,8 @@
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework import status
-from .models import Command, AppLimit, Routine
-from .serializers import CommandSerializer, AppLimitSerializer, RoutineSerializer
+from .models import Command, AppLimit, Routine, DeviceSchedule
+from .serializers import CommandSerializer, AppLimitSerializer, RoutineSerializer, DeviceScheduleSerializer
 from start_app.models import Device
 
 
@@ -146,6 +146,45 @@ def request_sync(request):
     command = Command.objects.create(
         device=device,
         type='SYNC_NOW',
+        package_name='',
+        app_name='',
+    )
+    return Response({
+        'status': 'ok',
+        'command_id': str(command.id),
+        'deduped': False,
+    })
+
+
+@api_view(['POST'])
+def lock_device(request):
+    """Parent app sends an immediate device-lock command.
+
+    Deduplicated like SYNC_NOW: if a PENDING LOCK_DEVICE already exists for
+    this device, we return its ID instead of stacking duplicate commands.
+    """
+    device_id = request.data.get('device_id')
+    if not device_id:
+        return Response({'error': 'device_id required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        device = Device.objects.get(device_id=device_id)
+    except Device.DoesNotExist:
+        return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    existing = Command.objects.filter(
+        device=device, type='LOCK_DEVICE', status='PENDING'
+    ).order_by('-created_at').first()
+    if existing:
+        return Response({
+            'status': 'ok',
+            'command_id': str(existing.id),
+            'deduped': True,
+        })
+
+    command = Command.objects.create(
+        device=device,
+        type='LOCK_DEVICE',
         package_name='',
         app_name='',
     )
@@ -356,16 +395,7 @@ def delete_routine(request):
 
 @api_view(['POST'])
 def apply_routine(request):
-    """Apply a routine's full state to the device.
-
-    Iterates the rules and emits the minimum set of changes:
-      - LIMITED rules → upsert AppLimit, UNBLOCK if currently blocked
-      - BLOCKED rules → BLOCK command (and clear any existing limit)
-      - ALLOWED rules → clear limit, UNBLOCK if currently blocked
-    Every app *not* in the routine that is currently non-Allowed is reset to
-    Allowed. This is the "full state" semantic — the routine is the target
-    state, not a set of diffs.
-    """
+    """Apply a saved routine's full state to the device."""
     device_id = request.data.get('device_id')
     routine_id = request.data.get('id')
     if not device_id or not routine_id:
@@ -380,10 +410,102 @@ def apply_routine(request):
         return Response({'error': 'Routine not found'}, status=status.HTTP_404_NOT_FOUND)
 
     rules = routine.rules if isinstance(routine.rules, list) else []
+    counts = _apply_rules_to_device(device, rules)
+    return Response({'status': 'ok', 'routine_id': str(routine.id), **counts})
 
-    # Current state snapshot. Latest BLOCK/UNBLOCK per package tells us what
-    # the device currently treats as blocked; existing AppLimits tell us
-    # what's limited.
+
+@api_view(['POST'])
+def apply_rules_direct(request):
+    """Apply an ad-hoc rule set directly without a saved routine.
+
+    Semantics are identical to apply_routine: the supplied rules become the
+    complete target state and every package not mentioned is reset to Allowed.
+    """
+    device_id = request.data.get('device_id')
+    raw_rules = request.data.get('rules')
+    if not device_id:
+        return Response({'error': 'device_id required'}, status=status.HTTP_400_BAD_REQUEST)
+    if not isinstance(raw_rules, list):
+        return Response({'error': 'rules must be a list'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        device = Device.objects.get(device_id=device_id)
+    except Device.DoesNotExist:
+        return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    cleaned = _sanitize_rules(raw_rules)
+    counts = _apply_rules_to_device(device, cleaned)
+    return Response({'status': 'ok', **counts})
+
+
+# ── Device Schedule (global daily limit + active hours) ───────────────────────
+
+@api_view(['GET'])
+def get_device_schedule(request, device_id):
+    """Parent app and child agent both call this to read the active schedule."""
+    try:
+        device = Device.objects.get(device_id=device_id)
+    except Device.DoesNotExist:
+        return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        schedule = device.schedule
+    except DeviceSchedule.DoesNotExist:
+        return Response({'schedule': None})
+    return Response({'schedule': DeviceScheduleSerializer(schedule).data})
+
+
+@api_view(['POST'])
+def upsert_device_schedule(request):
+    """Parent app calls this to create or replace the global device schedule."""
+    device_id = request.data.get('device_id')
+    if not device_id:
+        return Response({'error': 'device_id required'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        device = Device.objects.get(device_id=device_id)
+    except Device.DoesNotExist:
+        return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    daily_minutes  = _coerce_minutes(request.data.get('daily_minutes'))
+    start_hour     = _coerce_hour(request.data.get('allowed_start_hour'))
+    end_hour       = _coerce_hour(request.data.get('allowed_end_hour'), allow_24=True)
+    applies_to_raw = request.data.get('applies_to', DeviceSchedule.APPLIES_ALL)
+    applies_to     = applies_to_raw if applies_to_raw in (
+        DeviceSchedule.APPLIES_ALL,
+        DeviceSchedule.APPLIES_WEEKDAYS,
+        DeviceSchedule.APPLIES_WEEKENDS,
+    ) else DeviceSchedule.APPLIES_ALL
+
+    schedule, _ = DeviceSchedule.objects.update_or_create(
+        device=device,
+        defaults={
+            'daily_minutes':      daily_minutes,
+            'allowed_start_hour': start_hour,
+            'allowed_end_hour':   end_hour,
+            'applies_to':         applies_to,
+            'active':             True,
+        },
+    )
+    return Response({'status': 'ok', 'schedule': DeviceScheduleSerializer(schedule).data})
+
+
+@api_view(['POST'])
+def clear_device_schedule(request):
+    """Parent app calls this to delete the device schedule entirely."""
+    device_id = request.data.get('device_id')
+    if not device_id:
+        return Response({'error': 'device_id required'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        device = Device.objects.get(device_id=device_id)
+    except Device.DoesNotExist:
+        return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
+    DeviceSchedule.objects.filter(device=device).delete()
+    return Response({'status': 'ok'})
+
+
+def _apply_rules_to_device(device, rules: list) -> dict:
+    """Full-state apply: rules are the target; everything else resets to Allowed.
+
+    Returns a dict with counts for the response body.
+    """
     current_blocked = _current_blocked_packages(device)
     current_limits = {
         l.package_name: l
@@ -404,7 +526,6 @@ def apply_routine(request):
         target = str(rule.get('state') or 'ALLOWED').upper()
 
         if target == 'BLOCKED':
-            # Drop any existing limit so LIMITED and BLOCKED can't coexist.
             if pkg in current_limits:
                 AppLimit.objects.filter(device=device, package_name=pkg).delete()
                 limits_cleared += 1
@@ -444,27 +565,21 @@ def apply_routine(request):
                 )
                 commands_created += 1
 
-    # Reset every currently-non-Allowed package that wasn't in the routine.
-    # "Full state" means the routine is the complete target.
+    # Reset every currently-non-Allowed package not touched by the rules.
     for pkg in current_blocked - touched_packages:
-        Command.objects.create(
-            device=device, type='UNBLOCK',
-            package_name=pkg, app_name=pkg,
-        )
+        Command.objects.create(device=device, type='UNBLOCK', package_name=pkg, app_name=pkg)
         commands_created += 1
-    for pkg, limit in current_limits.items():
+    for pkg in list(current_limits):
         if pkg in touched_packages:
             continue
         AppLimit.objects.filter(device=device, package_name=pkg).delete()
         limits_cleared += 1
 
-    return Response({
-        'status': 'ok',
-        'routine_id': str(routine.id),
+    return {
         'commands_created': commands_created,
         'limits_upserted': limits_upserted,
         'limits_cleared': limits_cleared,
-    })
+    }
 
 
 def _current_blocked_packages(device) -> set[str]:

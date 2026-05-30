@@ -30,13 +30,19 @@ export class LangGraphClientService {
   }
 
   async generateBlueprint(input: {
+    // New variety fields
+    story_world?: string;
+    narrative_tone?: string;
+    selected_characters?: string[];
+    story_mood?: string;
+    // Legacy fields (Python service still reads these)
     theme: string;
     selected_species: string[];
     character_count: number;
     value_focus: string;
     age_group: string;
   }): Promise<StoryBlueprint> {
-    this.logger.log(`LangGraph: POST /generate-blueprint theme=${input.theme}`);
+    this.logger.log(`LangGraph: POST /generate-blueprint world=${input.story_world ?? input.theme}`);
     const res = await fetch(`${this.baseUrl}/generate-blueprint`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -64,8 +70,9 @@ export class LangGraphClientService {
     task_description: string;
     characters: any[];
     setting: string;
+    style: string;
   }): Promise<{ generated_image_b64: string; image_status: string }> {
-    this.logger.log(`LangGraph: POST /generate-drawing-image`);
+    this.logger.log(`LangGraph: POST /generate-drawing-image style=${input.style}`);
     const res = await fetch(`${this.baseUrl}/generate-drawing-image`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

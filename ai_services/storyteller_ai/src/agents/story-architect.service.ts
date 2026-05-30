@@ -24,6 +24,12 @@ export interface StoryBlueprint {
 }
 
 export interface ArchitectInput {
+  // New variety fields (preferred when present)
+  story_world?: string;
+  narrative_tone?: string;
+  selected_characters?: string[];
+  story_mood?: string;
+  // Legacy fields
   theme: string;
   selected_species: string[];
   character_count: number;
@@ -51,9 +57,19 @@ GOOD summary: "A moment of connection or conflict arises, and feelings of uncert
 
 Always respond with valid JSON matching the schema exactly.`;
 
+    const characters = input.selected_characters?.length
+      ? input.selected_characters
+      : input.selected_species;
+
+    const world = input.story_world ?? input.theme;
+    const tone  = input.narrative_tone ?? input.theme;
+    const mood  = input.story_mood ?? 'Adventurous & Exciting';
+
     const user = `Create a story blueprint with:
-- Theme: ${input.theme}
-- Species available: ${input.selected_species.join(', ')}
+- Story World (where it happens): ${world}
+- Narrative Tone (emotional texture): ${tone}
+- Story Mood: ${mood}
+- Characters available: ${characters.join(', ')}
 - Number of characters: ${input.character_count}
 - Moral value to teach: ${input.value_focus}
 - Target age group: ${input.age_group} years

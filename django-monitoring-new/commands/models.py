@@ -63,11 +63,58 @@ class Routine(models.Model):
         return f'{self.name} ({len(self.rules) if isinstance(self.rules, list) else 0} rules)'
 
 
+class DeviceSchedule(models.Model):
+    """Global daily usage schedule for a device.
+
+    Controls two independent constraints:
+    1. Daily cap (daily_minutes): total screen time allowed per day.
+    2. Active hours window (allowed_start_hour..allowed_end_hour): outside this
+       window the device should be inaccessible.
+
+    Both can be set independently. applies_to scopes the schedule to all days,
+    weekdays only, or weekends only. The child agent fetches this via
+    GET /commands/schedule/<device_id> and enforces it locally.
+    """
+
+    APPLIES_ALL      = 'all'
+    APPLIES_WEEKDAYS = 'weekdays'
+    APPLIES_WEEKENDS = 'weekends'
+    APPLIES_CHOICES  = [
+        (APPLIES_ALL,      'All days'),
+        (APPLIES_WEEKDAYS, 'Weekdays only'),
+        (APPLIES_WEEKENDS, 'Weekends only'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    device = models.OneToOneField(
+        Device, on_delete=models.CASCADE, related_name='schedule'
+    )
+    daily_minutes       = models.PositiveIntegerField(null=True, blank=True)  # null = no cap
+    allowed_start_hour  = models.PositiveSmallIntegerField(null=True, blank=True)  # 0..23
+    allowed_end_hour    = models.PositiveSmallIntegerField(null=True, blank=True)  # 1..24
+    applies_to          = models.CharField(
+        max_length=16, choices=APPLIES_CHOICES, default=APPLIES_ALL
+    )
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        parts = []
+        if self.daily_minutes:
+            parts.append(f'{self.daily_minutes}m/day')
+        if self.allowed_start_hour is not None and self.allowed_end_hour is not None:
+            parts.append(f'{self.allowed_start_hour}h-{self.allowed_end_hour}h')
+        label = ', '.join(parts) if parts else 'no limits'
+        return f'Schedule({self.device_id}: {label})'
+
+
 class Command(models.Model):
     TYPE_CHOICES = [
         ('BLOCK', 'Block App'),
         ('UNBLOCK', 'Unblock App'),
         ('SYNC_NOW', 'Sync Now'),
+        ('LOCK_DEVICE', 'Lock Device'),
     ]
     
     STATUS_CHOICES = [
@@ -78,7 +125,7 @@ class Command(models.Model):
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name='commands')
-    type = models.CharField(max_length=10, choices=TYPE_CHOICES)
+    type = models.CharField(max_length=15, choices=TYPE_CHOICES)
     package_name = models.CharField(max_length=255)
     app_name = models.CharField(max_length=255, blank=True)
     # Why the parent issued this command (BLOCK only). Free-form short label so

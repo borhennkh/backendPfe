@@ -14,6 +14,7 @@ import { WorldStateModule } from './world-state/world-state.module';
 import { AgentsModule } from './agents/agents.module';
 import { OrchestratorModule } from './orchestrator/orchestrator.module';
 import { SportModule } from './sport/sport.module';
+import { ConfigOptionsModule } from './config-options/config-options.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { SportModule } from './sport/sport.module';
     AgentsModule,
     OrchestratorModule,
     SportModule,
+    ConfigOptionsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
