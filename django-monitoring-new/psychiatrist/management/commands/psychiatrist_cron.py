@@ -33,11 +33,11 @@ class Command(BaseCommand):
         if opts['child_id']:
             children = [opts['child_id']]
 
-        # Daily signal collection + warning scan ----------------------------
+        # Daily signal collection + nudge scan + status refresh -------------
         scanned = warnings_created = 0
         for child_id in children:
             analyzer.collect_daily_signals(child_id, today)
-            new_warnings = analyzer.scan_for_warnings(child_id)
+            new_warnings = analyzer.scan_for_nudges(child_id)
             warnings_created += len(new_warnings)
             scanned += 1
         self.stdout.write(self.style.SUCCESS(

@@ -120,10 +120,38 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-change-me-in-production}
       DEBUG: "True"
       DB_PATH: /app/db_data/db.sqlite3
+      # Family Wellbeing companion — AI synthesis (falls back to heuristics if unset)
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      MISTRAL_MODEL: ${MISTRAL_MODEL:-mistral-small-latest}
+      MISTRAL_BASE_URL: ${MISTRAL_BASE_URL:-https://api.mistral.ai/v1}
     ports:
       - "8001:8001"
     volumes:
       - monitoring_db:/app/db_data
+
+  # Runs the daily wellbeing collection + nudge scan + weekly digest on a loop,
+  # sharing the same SQLite volume as the monitoring service.
+  wellbeing-scheduler:
+    build: ./django-monitoring-new
+    container_name: wellbeing-scheduler
+    restart: unless-stopped
+    depends_on:
+      - monitoring-service
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-change-me-in-production}
+      DEBUG: "False"
+      DB_PATH: /app/db_data/db.sqlite3
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      MISTRAL_MODEL: ${MISTRAL_MODEL:-mistral-small-latest}
+      MISTRAL_BASE_URL: ${MISTRAL_BASE_URL:-https://api.mistral.ai/v1}
+    volumes:
+      - monitoring_db:/app/db_data
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             while true; do
+               python manage.py psychiatrist_cron || true;
+               sleep 3600;
+             done"
 
 volumes:
   postgres_data:
