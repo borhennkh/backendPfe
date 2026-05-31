@@ -1055,15 +1055,24 @@ class StreakWarningTests(TestCase):
         from datetime import timedelta as _td
         self.pairing = _make_pairing('warn')
         self.td = _td
-        from .models import FamilyStreak, StreakType
+        from .models import FamilyStreak, NotificationPolicy, StreakType
         from django.utils import timezone as _tz
         self.tz = _tz
+        # Monkey-patch can_send_nudge to always allow, so the test isn't
+        # time-of-day dependent (default policy quiet-hours 21:00–08:00
+        # would otherwise block this for ~half the UTC day).
+        self._original_can_send = NotificationPolicy.can_send_nudge
+        NotificationPolicy.can_send_nudge = lambda self_, now=None: True
         self.streak = FamilyStreak.objects.get(
             pairing=self.pairing, streak_type=StreakType.SYNC_DAY,
         )
         self.streak.current_count = 5
         self.streak.last_activity_at = _tz.now() - _td(hours=40)
         self.streak.save(update_fields=['current_count', 'last_activity_at'])
+
+    def tearDown(self):
+        from .models import NotificationPolicy
+        NotificationPolicy.can_send_nudge = self._original_can_send
 
     def _run_warning_job(self):
         from . import scheduler
