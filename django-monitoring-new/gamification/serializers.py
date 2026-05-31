@@ -79,9 +79,48 @@ class SurpriseGiftSerializer(serializers.ModelSerializer):
 
 
 class FamilyStreakSerializer(serializers.ModelSerializer):
+    # Visual milestone (Tier 3 / Phase J) — derived from current_count, no
+    # schema change. Kid UI renders the emoji as a flame above the streak.
+    tier = serializers.SerializerMethodField()
+    tier_label = serializers.SerializerMethodField()
+    tier_emoji = serializers.SerializerMethodField()
+    days_to_next_tier = serializers.SerializerMethodField()
+
     class Meta:
         model = FamilyStreak
         fields = '__all__'
+
+    # Tier breakpoints — keep in sync with services.streak_tier_for.
+    @staticmethod
+    def _tier_info(count):
+        # (threshold, key, label, emoji)
+        tiers = [
+            (30, 'DIAMOND', 'Diamond', '💎'),
+            (14, 'GOLD',    'Gold',    '🥇'),
+            (7,  'SILVER',  'Silver',  '🥈'),
+            (3,  'BRONZE',  'Bronze',  '🥉'),
+            (0,  'NONE',    'No tier', '✨'),
+        ]
+        for threshold, key, label, emoji in tiers:
+            if count >= threshold:
+                return threshold, key, label, emoji
+        return 0, 'NONE', 'No tier', '✨'
+
+    def get_tier(self, obj):
+        return self._tier_info(obj.current_count)[1]
+
+    def get_tier_label(self, obj):
+        return self._tier_info(obj.current_count)[2]
+
+    def get_tier_emoji(self, obj):
+        return self._tier_info(obj.current_count)[3]
+
+    def get_days_to_next_tier(self, obj):
+        thresholds = [3, 7, 14, 30]
+        for t in thresholds:
+            if obj.current_count < t:
+                return t - obj.current_count
+        return 0  # already at top tier — no further milestone
 
 
 class ParentAvatarSerializer(serializers.ModelSerializer):

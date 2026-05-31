@@ -258,6 +258,9 @@ class SurpriseGift(models.Model):
     status = models.CharField(max_length=10, choices=GiftStatus.choices, default=GiftStatus.PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     seen_at = models.DateTimeField(null=True, blank=True)
+    # Set when the boost_multiplier has been applied to a subsequent reward.
+    # `boost_consumed_at IS NULL AND boost_multiplier IS NOT NULL` = active.
+    boost_consumed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         indexes = [
@@ -297,6 +300,10 @@ class FamilyStreak(models.Model):
     longest_count = models.PositiveIntegerField(default=0)
     last_activity_at = models.DateTimeField(null=True, blank=True)
     broken_at = models.DateTimeField(null=True, blank=True)
+    # Loss-aversion warning (Tier 2 / Phase H): set when the kid was warned
+    # their streak is about to break. Prevents repeated warnings within the
+    # same break window (a streak only warns once per idle stretch).
+    last_warning_sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -507,3 +514,245 @@ class PrizeRedemption(models.Model):
     requested_at = models.DateTimeField(auto_now_add=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     received_at = models.DateTimeField(null=True, blank=True)
+
+
+# ---------------------------------------------------------------------------
+# CurrencyLedger — append-only record of every Star / Gem / BondToken
+# grant or spend. Single source of truth for the wallet, weekly cap and
+# idempotency guarantees.
+#
+# Why a ledger:
+#   * Wallet is SUM(delta) per (pairing, currency) — O(log N) with the
+#     compound index below. Replaces the multi-table aggregate that used
+#     to scan TaskCompletion + SurpriseGift + CoAdventure on every read.
+#   * Weekly cap = SUM(delta>0) since this week's Monday — same index.
+#   * idempotency_key is UNIQUE (when present), so a retried POST never
+#     double-credits.
+#   * Spends use select_for_update on the Pairing row to serialize
+#     concurrent buys — fixes the double-spend race.
+#
+# Refunds are written as new positive rows with source=*_REFUND so the
+# ledger stays append-only and the sum reflects reality.
+# ---------------------------------------------------------------------------
+
+class Currency(models.TextChoices):
+    STARS = 'STARS', 'Stars'
+    GEMS = 'GEMS', 'Gems'
+    BOND_TOKENS = 'BOND_TOKENS', 'Bond Tokens'
+
+
+class LedgerSource(models.TextChoices):
+    DAILY_ACTIVITY = 'DAILY_ACTIVITY', 'Daily activity reward'
+    ENGAGEMENT_BONUS = 'ENGAGEMENT_BONUS', 'Engagement-scored bonus'
+    SURPRISE_GIFT = 'SURPRISE_GIFT', 'Surprise gift from parent'
+    CO_ADVENTURE = 'CO_ADVENTURE', 'Verified co-adventure'
+    VAULT_GRANT = 'VAULT_GRANT', 'BondToken grant to vault'
+    VAULT_EXPIRY_CONSOLATION = 'VAULT_EXPIRY_CONSOLATION', 'Expired-vault consolation'
+    TIME_PASS_SPEND = 'TIME_PASS_SPEND', 'Time pass spend'
+    TIME_PASS_REFUND = 'TIME_PASS_REFUND', 'Time pass refund (denied)'
+    PRIZE_SPEND = 'PRIZE_SPEND', 'Prize redemption spend'
+    PRIZE_REFUND = 'PRIZE_REFUND', 'Prize redemption refund (denied)'
+    BACKFILL = 'BACKFILL', 'Historical backfill (pre-ledger data)'
+
+
+# Spec section 2 — never enforced before the ledger existed. None = uncapped.
+WEEKLY_CAPS = {
+    Currency.STARS: 50,
+    Currency.GEMS: 30,
+    Currency.BOND_TOKENS: None,  # vault progress is uncapped by design
+}
+
+
+# ---------------------------------------------------------------------------
+# RepeatActivityCounter — per-child, per-activity counter for the pity-gem
+# mechanic. Each repeat completion of an activity bumps the counter; every
+# Nth bump guarantees a gem, replacing the old `random.random() < 0.15`
+# drop that gave the kid no agency or visible progress.
+# ---------------------------------------------------------------------------
+
+PITY_GEM_THRESHOLD = 7   # 7 repeats → 1 guaranteed gem per activity type
+
+
+# ---------------------------------------------------------------------------
+# ChildAchievement — per-pairing unlock state. Achievement *definitions* live
+# in Python (`services.ACHIEVEMENTS`) so a new badge can be shipped without a
+# migration; only the unlocked-at row per (pairing, key) is persisted.
+# ---------------------------------------------------------------------------
+
+class ChildAchievement(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(Pairing, on_delete=models.CASCADE, related_name='achievements')
+    achievement_key = models.CharField(max_length=48)
+    unlocked_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['pairing', 'achievement_key'],
+                name='uniq_child_achievement',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['pairing', '-unlocked_at']),
+        ]
+
+
+class RepeatActivityCounter(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    child_id = models.CharField(max_length=64, db_index=True)
+    activity_type = models.CharField(max_length=12)
+    count = models.PositiveIntegerField(default=0)
+    last_updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['child_id', 'activity_type'],
+                name='uniq_repeat_counter_child_activity',
+            ),
+        ]
+
+
+# ---------------------------------------------------------------------------
+# ChildDailyQuest — per-child, per-day quest instance. Catalog of templates
+# lives in Python (`services.QUEST_CATALOG`); only the active instances and
+# their completion state are persisted.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# CustomTask — parent-defined off-platform tasks ("brush teeth", "tidy
+# room") that grant Stars when the kid claims them. Tier 3 / Phase M.
+#
+# Frequency controls how often a single task can be re-claimed:
+#   DAILY   — once per UTC day
+#   WEEKLY  — once per Monday-anchored week
+#   ONE_TIME — once ever; the task auto-deactivates on first claim
+# ---------------------------------------------------------------------------
+
+class CustomTaskFrequency(models.TextChoices):
+    DAILY = 'DAILY', 'Daily'
+    WEEKLY = 'WEEKLY', 'Weekly'
+    ONE_TIME = 'ONE_TIME', 'One time'
+
+
+# ---------------------------------------------------------------------------
+# DeviceToken — push notification target registry. Tier 3 / Phase O.
+# A user (parent or child) can have many tokens (multiple devices, or token
+# rotation). The dispatch layer (services.send_push) iterates the active set
+# for an owner_id. Stale tokens are pruned when FCM returns InvalidRegistration.
+# ---------------------------------------------------------------------------
+
+class DeviceTokenPlatform(models.TextChoices):
+    ANDROID = 'ANDROID', 'Android'
+    IOS = 'IOS', 'iOS'
+    WEB = 'WEB', 'Web'
+
+
+class DeviceToken(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner_id = models.CharField(max_length=64, db_index=True)
+    owner_role = models.CharField(max_length=8, choices=Role.choices)
+    token = models.CharField(max_length=512, unique=True)
+    platform = models.CharField(
+        max_length=8, choices=DeviceTokenPlatform.choices,
+        default=DeviceTokenPlatform.ANDROID,
+    )
+    registered_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['owner_id', 'revoked_at']),
+        ]
+
+
+class CustomTask(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(Pairing, on_delete=models.CASCADE, related_name='custom_tasks')
+    name = models.CharField(max_length=80)
+    description = models.TextField(blank=True, default='')
+    emoji = models.CharField(max_length=8, blank=True, default='✅')
+    reward_stars = models.PositiveSmallIntegerField(default=5)
+    reward_gems = models.PositiveSmallIntegerField(default=0)
+    frequency = models.CharField(
+        max_length=10, choices=CustomTaskFrequency.choices,
+        default=CustomTaskFrequency.DAILY,
+    )
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['pairing', 'active']),
+        ]
+
+
+class CustomTaskClaim(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    task = models.ForeignKey(CustomTask, on_delete=models.CASCADE, related_name='claims')
+    claimed_at = models.DateTimeField(auto_now_add=True)
+    stars_awarded = models.PositiveSmallIntegerField(default=0)
+    gems_awarded = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['task', '-claimed_at']),
+        ]
+
+
+class ChildDailyQuest(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(Pairing, on_delete=models.CASCADE, related_name='daily_quests')
+    quest_key = models.CharField(max_length=48)
+    quest_date = models.DateField(db_index=True)
+    target = models.PositiveSmallIntegerField(default=1)
+    reward_stars = models.PositiveSmallIntegerField(default=0)
+    reward_gems = models.PositiveSmallIntegerField(default=0)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    reward_granted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['pairing', 'quest_key', 'quest_date'],
+                name='uniq_quest_per_day',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['pairing', 'quest_date']),
+        ]
+
+
+class CurrencyLedger(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(Pairing, on_delete=models.CASCADE, related_name='ledger')
+    currency = models.CharField(max_length=12, choices=Currency.choices)
+    delta = models.IntegerField(
+        help_text='Positive = grant, negative = spend. Never zero.',
+    )
+    source = models.CharField(max_length=32, choices=LedgerSource.choices)
+    source_id = models.CharField(
+        max_length=64, blank=True, default='',
+        help_text='ID of the row this ledger entry was created for (TaskCompletion.id, TimePurchase.id, etc.). Free-form string.',
+    )
+    idempotency_key = models.CharField(
+        max_length=80, null=True, blank=True, unique=True,
+        help_text='Client-supplied UUID. UNIQUE — replays return prior amount instead of re-crediting.',
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        # Wallet read: WHERE pairing=X AND currency=Y → index range scan.
+        # Weekly cap read: WHERE pairing=X AND currency=Y AND created_at >= week_start.
+        # delta sign is filtered in Python (cheap) so a single index serves both.
+        indexes = [
+            models.Index(fields=['pairing', 'currency', '-created_at']),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                check=~Q(delta=0), name='ledger_delta_nonzero',
+            ),
+        ]

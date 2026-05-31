@@ -48,8 +48,32 @@ urlpatterns = [
     # Child Stars/Gems score totals
     path('score/<str:pairing_id>', views.score_for_pairing, name='score-for-pairing'),
 
+    # Child level + cosmetic unlocks (Tier 2)
+    path('level/<str:pairing_id>', views.child_level, name='child-level'),
+
+    # Achievement / badge catalog with per-child unlock state (Tier 2)
+    path('achievements/<str:pairing_id>', views.achievements_for_pairing, name='achievements'),
+
+    # Daily quests — today's 3 missions for the kid (Tier 2)
+    path('quests/today/<str:pairing_id>', views.todays_quests, name='todays-quests'),
+
+    # Custom tasks — parent-defined off-platform tasks (Tier 3)
+    path('custom-tasks', views.custom_task_create, name='custom-task-create'),
+    path('custom-tasks/<uuid:task_id>/claim', views.custom_task_claim, name='custom-task-claim'),
+    path('custom-tasks/<uuid:task_id>/deactivate', views.custom_task_deactivate, name='custom-task-deactivate'),
+    path('custom-tasks/<str:pairing_id>', views.custom_tasks_for_pairing, name='custom-tasks-list'),
+
+    # Weekly family summary (Tier 3)
+    path('summary/week/<str:pairing_id>', views.weekly_summary, name='weekly-summary'),
+
+    # Push notification token registry (Tier 3 / Phase O)
+    path('push/devices', views.push_device_register, name='push-device-register'),
+
     # Daily activity completion reward (reading/drawing/fitness)
     path('activity/complete', views.activity_complete, name='activity-complete'),
+
+    # Pity counter — progress to next guaranteed gem per activity type.
+    path('activity/pity/<str:child_id>', views.pity_progress, name='pity-progress'),
 
     # Shop — wallet
     path('wallet/<str:pairing_id>', views.wallet_for_pairing, name='wallet'),
@@ -58,6 +82,8 @@ urlpatterns = [
     path('timepass/request', views.timepass_request, name='timepass-request'),
     path('timepass/<uuid:purchase_id>/approve', views.timepass_approve, name='timepass-approve'),
     path('timepass/<uuid:purchase_id>/deny', views.timepass_deny, name='timepass-deny'),
+    # Static path must precede the str:pairing_id catch-all so it matches first.
+    path('timepass/active/<str:device_id>', views.timepass_active_for_device, name='timepass-active'),
     path('timepass/<str:pairing_id>', views.timepass_for_pairing, name='timepass-list'),
 
     # Shop — prizes (Gems/Stars -> real-life rewards)

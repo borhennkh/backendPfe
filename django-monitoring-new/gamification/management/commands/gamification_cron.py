@@ -19,6 +19,7 @@ from gamification import scheduler
 JOB_MAP = {
     'sync_day': scheduler.evaluate_sync_day_streak,
     'vault_reminders': scheduler.evaluate_family_vault_reminders,
+    'streak_warnings': scheduler.evaluate_streak_warnings,
     'streak_breaks': scheduler.evaluate_streak_breaks,
     'parent_nudge': scheduler.notify_parent_nudge,
     'kindness_chain': scheduler.evaluate_kindness_chain,

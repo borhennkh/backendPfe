@@ -433,6 +433,15 @@ def timepass_deny(request, purchase_id):
     return Response(TimePurchaseSerializer(tp).data)
 
 
+@api_view(['GET'])
+def timepass_active_for_device(request, device_id):
+    """Live time-passes for the device, consumed by the native enforcement
+    layer (LimitEnforcer / ScheduleEnforcer) so it doesn't bounce an app the
+    kid has paid to unlock.
+    """
+    return Response({'passes': services.active_time_passes_for_device(device_id)})
+
+
 # ── Prizes ──────────────────────────────────────────────────────────────────
 
 @api_view(['POST'])
@@ -508,6 +517,120 @@ def redemption_received(request, redemption_id):
     return Response(PrizeRedemptionSerializer(r).data)
 
 
+@api_view(['GET'])
+def child_level(request, pairing_id):
+    """Headline level + progress + earned cosmetic unlocks for the kid's profile."""
+    return Response(services.child_level(pairing_id))
+
+
+@api_view(['GET'])
+def achievements_for_pairing(request, pairing_id):
+    """Full badge catalog with locked/unlocked state for the trophy room."""
+    return Response({'achievements': services.list_achievements_for_pairing(pairing_id)})
+
+
+@api_view(['GET'])
+def todays_quests(request, pairing_id):
+    """Today's 3 daily quests with per-child progress + reward state."""
+    return Response(services.list_todays_quests(pairing_id))
+
+
+# ── Custom tasks (Tier 3 / Phase M) ─────────────────────────────────────────
+
+@api_view(['POST'])
+def custom_task_create(request):
+    """Parent creates an off-platform task ("brush teeth", "tidy room")."""
+    try:
+        task = services.create_custom_task(
+            pairing_id=request.data['pairing_id'],
+            name=request.data['name'],
+            reward_stars=int(request.data.get('reward_stars', 5)),
+            reward_gems=int(request.data.get('reward_gems', 0)),
+            frequency=request.data.get('frequency', 'DAILY'),
+            description=request.data.get('description', ''),
+            emoji=request.data.get('emoji', '✅'),
+        )
+    except (KeyError, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response({
+        'id': str(task.id),
+        'name': task.name,
+        'frequency': task.frequency,
+        'reward_stars': task.reward_stars,
+        'reward_gems': task.reward_gems,
+    }, status=201)
+
+
+@api_view(['GET'])
+def custom_tasks_for_pairing(request, pairing_id):
+    """List of custom tasks visible to the kid (active only) or to the
+    parent (set ?include_inactive=1 to include paused/finished one-times)."""
+    include_inactive = request.query_params.get('include_inactive') in ('1', 'true', 'True')
+    return Response({
+        'tasks': services.list_custom_tasks(pairing_id, include_inactive=include_inactive),
+    })
+
+
+@api_view(['POST'])
+def custom_task_claim(request, task_id):
+    """Kid claims completion of a parent-defined task."""
+    try:
+        claim = services.claim_custom_task(task_id)
+    except ValidationError as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response({
+        'id': str(claim.id),
+        'stars_awarded': claim.stars_awarded,
+        'gems_awarded': claim.gems_awarded,
+    }, status=201)
+
+
+@api_view(['POST'])
+def custom_task_deactivate(request, task_id):
+    """Parent pauses or retires a task (kid can no longer claim)."""
+    task = services.deactivate_custom_task(task_id)
+    return Response({'id': str(task.id), 'active': task.active})
+
+
+@api_view(['GET'])
+def weekly_summary(request, pairing_id):
+    """Aggregated family-week stats for the parent dashboard / Sunday recap."""
+    return Response(services.weekly_family_summary(pairing_id))
+
+
+# ── Push notifications (Tier 3 / Phase O) ───────────────────────────────────
+
+@api_view(['POST'])
+def push_device_register(request):
+    """Native client posts its FCM token here on app start.
+
+    Body: { owner_id, owner_role: 'PARENT'|'CHILD', token, platform: 'ANDROID'|'IOS'|'WEB' }
+    """
+    from . import push as push_mod
+    try:
+        dt = push_mod.register_device_token(
+            owner_id=request.data['owner_id'],
+            owner_role=request.data['owner_role'],
+            token=request.data['token'],
+            platform=request.data.get('platform', 'ANDROID'),
+        )
+    except KeyError as exc:
+        return Response({'detail': f'missing field: {exc}'}, status=400)
+    return Response({'id': str(dt.id), 'registered': True}, status=201)
+
+
+@api_view(['GET'])
+def pity_progress(request, child_id):
+    """How many more repeat completions until the next guaranteed gem,
+    per activity type. Lets the child UI show a visible progress hint
+    ("3 more drawings until 💎") instead of a slot-machine reveal."""
+    activities = ('STORY', 'DRAWING', 'FITNESS')
+    return Response({
+        a: services.repeats_to_next_gem(child_id, a)
+        for a in activities
+    })
+
+
 @api_view(['POST'])
 def activity_complete(request):
     """Reward the child for finishing a main activity (reading/drawing/fitness).
@@ -543,13 +666,16 @@ def engagement_score(request):
     signals = request.data.get('signals') or {}
     child_id = request.data.get('child_id')
     pairing_id = request.data.get('pairing_id')
+    # Optional client-supplied UUID. A retried POST with the same key returns
+    # the original grant amount instead of double-crediting — see WP-4.
+    idempotency_key = request.data.get('idempotency_key')
 
     pairing = Pairing.objects.filter(pairing_id=pairing_id).first() if pairing_id else None
     age_group = pairing.age_group if pairing else 'JUNIOR'
 
     result = compute_engagement(activity, signals, age_group=age_group)
     multiplier = reward_band(result.score)
-    stars_awarded = int(round(int(request.data.get('reward_stars', 0)) * multiplier))
+    requested_stars = int(round(int(request.data.get('reward_stars', 0)) * multiplier))
 
     completion = services.record_task_completion(
         pairing_id=pairing_id,
@@ -557,15 +683,19 @@ def engagement_score(request):
         activity_type=activity,
         engagement_score=result.score,
         signals=result.signals,
-        stars_awarded=stars_awarded,
+        stars_awarded=requested_stars,
         task_definition_id=request.data.get('task_definition_id'),
         co_adventure_id=request.data.get('co_adventure_id'),
+        idempotency_key=idempotency_key,
     )
 
+    # `completion.stars_awarded` is what the ledger actually granted (may be
+    # less than `requested_stars` due to weekly cap, or 0 on an idempotent replay).
     return Response({
         'engagement_score': result.score,
         'reward_multiplier': multiplier,
-        'stars_awarded': stars_awarded,
+        'stars_awarded': completion.stars_awarded,
+        'stars_requested': requested_stars,
         'signals': result.signals,
         'task_completion_id': str(completion.id),
     })
