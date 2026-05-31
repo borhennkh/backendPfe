@@ -12,6 +12,8 @@ import { ParentModule } from './modules/parent/parent.module';
 import { HealthModule } from './modules/health/health.module';
 import { DeviceModule } from './modules/device/device.module';
 import { PairingModule } from './modules/pairing/pairing.module';
+import { BondingModule } from './modules/bonding/bonding.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { SecurityModule } from './infrastructure/security/security.module';
 
 @Module({
@@ -74,6 +76,8 @@ import { SecurityModule } from './infrastructure/security/security.module';
     ParentModule,
     DeviceModule,
     PairingModule,
+    BondingModule,
+    AdminModule,
     HealthModule,
   ],
 })

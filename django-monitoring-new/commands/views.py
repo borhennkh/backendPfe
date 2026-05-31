@@ -222,9 +222,21 @@ def get_blocked_apps(request):
         else:
             latest[c.package_name] = ('UNBLOCK', c.created_at, c.app_name or c.package_name)
 
+    # Suppress the block for any app the child has bought (and the parent has
+    # approved) temporary time on, until that time pass expires. The device
+    # polls this endpoint, so the app unblocks now and re-blocks automatically
+    # once the pass lapses. Best-effort: never let a shop hiccup break blocking.
+    try:
+        from gamification.services import active_time_pass_packages
+        unlocked = active_time_pass_packages(device)
+    except Exception:
+        unlocked = set()
+
     blocked_apps = []
     for package_name, (typ, blocked_at, app_name) in latest.items():
         if typ != 'BLOCK':
+            continue
+        if package_name in unlocked:
             continue
         blocked_apps.append({
             'package_name': package_name,

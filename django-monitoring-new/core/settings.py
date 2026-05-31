@@ -18,6 +18,8 @@ INSTALLED_APPS = [
     'start_app',
     'commands',
     'reports',
+    'gamification',
+    'psychiatrist',
 ]
 
 MIDDLEWARE = [
