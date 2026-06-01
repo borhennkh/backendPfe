@@ -1,14 +1,23 @@
 """
-Minimal Mistral chat-completions client (no SDK dependency).
+Minimal OpenAI-compatible chat-completions client.
 
-We do this without `mistralai` to keep the deps surface small. The Mistral
-chat API is OpenAI-compatible enough for our needs (`/chat/completions`).
+Originally written for Mistral. Now also auto-falls back to Groq when the
+Mistral key is unset but a Groq key is available — both expose an
+OpenAI-compatible `/v1/chat/completions` endpoint, so the same urllib call
+works for either provider. Function name kept (`call_mistral`) for
+backwards compat with the existing analyzer + ask views.
+
+Provider resolution order:
+  1. MISTRAL_API_KEY env / settings → Mistral
+  2. GROQ_API_KEY  env / settings → Groq (shared with the storyteller stack)
+  3. raise MistralError → caller falls back to canned/heuristic answer
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Optional
 
 import urllib.request
@@ -23,6 +32,39 @@ class MistralError(RuntimeError):
     pass
 
 
+def _env(name: str, default: str = '') -> str:
+    """Read first from Django settings (if set), then from raw env. Django
+    settings.py doesn't import these by default, so the env fallback is what
+    actually matters in production."""
+    val = getattr(settings, name, '') or os.environ.get(name, default)
+    return val.strip() if isinstance(val, str) else default
+
+
+def _resolve_provider(model_override: Optional[str]) -> tuple[str, str, str, str]:
+    """Pick which provider to call. Returns (provider_name, api_key, base_url, model_name)."""
+    mistral_key = _env('MISTRAL_API_KEY')
+    if mistral_key:
+        return (
+            'mistral',
+            mistral_key,
+            _env('MISTRAL_BASE_URL', 'https://api.mistral.ai/v1').rstrip('/'),
+            model_override or _env('MISTRAL_MODEL', 'mistral-small-latest'),
+        )
+    groq_key = _env('GROQ_API_KEY')
+    if groq_key:
+        return (
+            'groq',
+            groq_key,
+            _env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1').rstrip('/'),
+            # llama-3.1-8b-instant matches the storyteller default + has
+            # generous free-tier quota for short Q&A like the Ask box.
+            model_override or _env('GROQ_MODEL', 'llama-3.1-8b-instant'),
+        )
+    raise MistralError(
+        'No LLM key configured (set MISTRAL_API_KEY or GROQ_API_KEY).',
+    )
+
+
 def call_mistral(
     prompt: str, *, system: Optional[str] = None,
     response_format_json: bool = False, max_tokens: int = 1500,
@@ -34,14 +76,7 @@ def call_mistral(
     Returns the assistant message string. Raises MistralError on transport
     / parsing failures. Caller is responsible for retry policy.
     """
-    api_key = getattr(settings, 'MISTRAL_API_KEY', '')
-    if not api_key:
-        # In dev or unconfigured envs we don't hard-fail — we surface the
-        # absence so callers can fall back to deterministic heuristics.
-        raise MistralError('MISTRAL_API_KEY not configured')
-
-    base = getattr(settings, 'MISTRAL_BASE_URL', 'https://api.mistral.ai/v1').rstrip('/')
-    model_name = model or getattr(settings, 'MISTRAL_MODEL', 'mistral-small-latest')
+    provider, api_key, base, model_name = _resolve_provider(model)
 
     messages = []
     if system:
@@ -71,11 +106,11 @@ def call_mistral(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode('utf-8'))
     except urllib.error.HTTPError as exc:
-        raise MistralError(f'Mistral HTTP {exc.code}: {exc.read().decode("utf-8", "replace")[:200]}') from exc
+        raise MistralError(f'{provider} HTTP {exc.code}: {exc.read().decode("utf-8", "replace")[:200]}') from exc
     except urllib.error.URLError as exc:
-        raise MistralError(f'Mistral URL error: {exc.reason}') from exc
+        raise MistralError(f'{provider} URL error: {exc.reason}') from exc
     except Exception as exc:  # noqa: BLE001
-        raise MistralError(f'Mistral unknown error: {exc}') from exc
+        raise MistralError(f'{provider} unknown error: {exc}') from exc
 
     try:
         return payload['choices'][0]['message']['content']
