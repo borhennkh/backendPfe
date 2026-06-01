@@ -29,6 +29,7 @@ from .models import (
     CustomTask,
     CustomTaskClaim,
     CustomTaskFrequency,
+    DEFAULT_TIME_PASS_MODE,
     FamilyStreak,
     FamilyVault,
     FamilyVaultContribution,
@@ -49,6 +50,8 @@ from .models import (
     StreakType,
     SurpriseGift,
     TaskCompletion,
+    TimePassMode,
+    TimePassPolicy,
     TimePurchase,
     TimePurchaseStatus,
     VaultStatus,
@@ -1162,8 +1165,31 @@ def child_wallet(pairing_id: str) -> dict:
 
 # ── Time purchases (Stars -> temporary access to a blocked app) ─────────────
 
+def resolve_time_pass_mode(pairing, package_name: str) -> str:
+    """Pick the approval mode for this (pairing, package) — package-specific
+    override > pairing-wide default > module-level DEFAULT_TIME_PASS_MODE."""
+    pkg_row = TimePassPolicy.objects.filter(
+        pairing=pairing, package_name=package_name,
+    ).first()
+    if pkg_row:
+        return pkg_row.mode
+    default_row = TimePassPolicy.objects.filter(
+        pairing=pairing, package_name='',
+    ).first()
+    if default_row:
+        return default_row.mode
+    return DEFAULT_TIME_PASS_MODE
+
+
 def request_time_purchase(pairing_id, device_id, package_name, app_name, minutes) -> TimePurchase:
-    """Charge Stars for time on a blocked app. Atomic — see spend_currency."""
+    """Charge Stars for time on a blocked app.
+
+    Honors TimePassPolicy:
+      * AUTO mode → create as APPROVED immediately + set expires_at; the
+        child sees instant unlock and the native agent picks it up on its
+        next 30 s poll.
+      * ASK  mode → create as REQUESTED; the parent must approve.
+    """
     from start_app.models import Device  # local import to avoid app-load cycles
     pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
     if not pairing:
@@ -1173,22 +1199,73 @@ def request_time_purchase(pairing_id, device_id, package_name, app_name, minutes
         raise ValidationError('Unknown device.')
     minutes = max(1, int(minutes))
     cost = time_cost_stars(minutes)
+    mode = resolve_time_pass_mode(pairing, package_name)
 
     with transaction.atomic():
+        is_auto = mode == TimePassMode.AUTO
+        now = timezone.now()
         tp = TimePurchase.objects.create(
             pairing=pairing, device=device,
             package_name=package_name, app_name=app_name or package_name,
             minutes=minutes, stars_cost=cost,
-            status=TimePurchaseStatus.REQUESTED,
+            status=TimePurchaseStatus.APPROVED if is_auto else TimePurchaseStatus.REQUESTED,
+            approved_at=now if is_auto else None,
+            expires_at=(now + timedelta(minutes=minutes)) if is_auto else None,
         )
         # Will raise ValidationError if insufficient — atomic block rolls back
-        # the TimePurchase create, so no orphaned REQUESTED row.
+        # the TimePurchase create, so no orphaned row.
         spend_currency(
             pairing, Currency.STARS, cost,
             source=LedgerSource.TIME_PASS_SPEND, source_id=tp.id,
-            metadata={'package': package_name, 'minutes': minutes},
+            metadata={'package': package_name, 'minutes': minutes, 'auto_approved': is_auto},
         )
     return tp
+
+
+# ── TimePassPolicy CRUD (parent-side per-app overrides) ─────────────────────
+
+def list_time_pass_policies(pairing_id: str) -> list:
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    if not pairing:
+        return []
+    rows = TimePassPolicy.objects.filter(pairing=pairing).order_by(
+        'package_name',
+    )
+    return [
+        {
+            'id': str(r.id),
+            'package_name': r.package_name,
+            'mode': r.mode,
+            'is_default': r.package_name == '',
+            'updated_at': r.updated_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+def upsert_time_pass_policy(pairing_id: str, package_name: str, mode: str) -> dict:
+    """Set the mode for a given (pairing, package). Empty package_name sets
+    the pairing-wide default. Returns the saved row as a dict."""
+    if mode not in TimePassMode.values:
+        raise ValidationError(f'Invalid mode: {mode}')
+    pairing = Pairing.objects.filter(pairing_id=pairing_id).first()
+    if not pairing:
+        raise ValidationError('Unknown pairing.')
+    row, _ = TimePassPolicy.objects.update_or_create(
+        pairing=pairing, package_name=package_name or '',
+        defaults={'mode': mode},
+    )
+    return {
+        'id': str(row.id),
+        'package_name': row.package_name,
+        'mode': row.mode,
+        'is_default': row.package_name == '',
+        'updated_at': row.updated_at.isoformat(),
+    }
+
+
+def delete_time_pass_policy(policy_id: str) -> None:
+    TimePassPolicy.objects.filter(id=policy_id).delete()
 
 
 def approve_time_purchase(purchase_id) -> TimePurchase:

@@ -433,6 +433,37 @@ def timepass_deny(request, purchase_id):
     return Response(TimePurchaseSerializer(tp).data)
 
 
+# ── TimePassPolicy (parent-side per-app overrides) ──────────────────────────
+
+@api_view(['GET'])
+def timepass_policy_list(request, pairing_id):
+    """Per-app approval modes for the kid's shop. Empty package_name = pairing-wide default."""
+    return Response({'policies': services.list_time_pass_policies(pairing_id)})
+
+
+@api_view(['POST'])
+def timepass_policy_upsert(request):
+    """Set the mode for a given package (or '' for the pairing-wide default).
+
+    Body: { pairing_id, package_name, mode: 'AUTO' | 'ASK' }
+    """
+    try:
+        row = services.upsert_time_pass_policy(
+            pairing_id=request.data['pairing_id'],
+            package_name=request.data.get('package_name', ''),
+            mode=request.data['mode'],
+        )
+    except (KeyError, ValidationError) as exc:
+        return Response({'detail': str(exc)}, status=400)
+    return Response(row)
+
+
+@api_view(['DELETE'])
+def timepass_policy_delete(request, policy_id):
+    services.delete_time_pass_policy(policy_id)
+    return Response({'deleted': True})
+
+
 @api_view(['GET'])
 def timepass_active_for_device(request, device_id):
     """Live time-passes for the device, consumed by the native enforcement

@@ -84,6 +84,10 @@ urlpatterns = [
     path('timepass/<uuid:purchase_id>/deny', views.timepass_deny, name='timepass-deny'),
     # Static path must precede the str:pairing_id catch-all so it matches first.
     path('timepass/active/<str:device_id>', views.timepass_active_for_device, name='timepass-active'),
+    # Per-app approval-mode policy (HYBRID model)
+    path('timepass/policy', views.timepass_policy_upsert, name='timepass-policy-upsert'),
+    path('timepass/policy/<uuid:policy_id>', views.timepass_policy_delete, name='timepass-policy-delete'),
+    path('timepass/policy/<str:pairing_id>', views.timepass_policy_list, name='timepass-policy-list'),
     path('timepass/<str:pairing_id>', views.timepass_for_pairing, name='timepass-list'),
 
     # Shop — prizes (Gems/Stars -> real-life rewards)

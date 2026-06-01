@@ -460,6 +460,54 @@ class TimePurchaseStatus(models.TextChoices):
     DENIED = 'DENIED', 'Denied'
 
 
+class TimePassMode(models.TextChoices):
+    """Approval mode for a single app's time-pass purchases.
+
+    * AUTO — kid can self-serve, parent has pre-authorised: spend Stars,
+      app unlocks immediately for the requested duration.
+    * ASK  — kid must wait for explicit parent approval (legacy behaviour).
+    """
+    AUTO = 'AUTO', 'Auto-approve'
+    ASK  = 'ASK',  'Require approval'
+
+
+# Module-level default used when no policy row matches the package/pairing.
+# AUTO matches the "instant" UX the shop should default to; parents can flag
+# specific apps as ASK from their PrizeShop settings.
+DEFAULT_TIME_PASS_MODE = TimePassMode.AUTO
+
+
+class TimePassPolicy(models.Model):
+    """Per-app override of the time-pass approval mode.
+
+    Lookup (see services.resolve_time_pass_mode):
+      1. Row matching (pairing, package_name) → its mode.
+      2. Row matching (pairing, '') = pairing-wide default → its mode.
+      3. DEFAULT_TIME_PASS_MODE.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pairing = models.ForeignKey(
+        Pairing, on_delete=models.CASCADE, related_name='time_pass_policies',
+    )
+    # Empty string = pairing-wide default; non-empty = override for that package.
+    package_name = models.CharField(max_length=255, blank=True, default='')
+    mode = models.CharField(
+        max_length=8, choices=TimePassMode.choices, default=TimePassMode.AUTO,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['pairing', 'package_name'],
+                name='uniq_timepass_policy_pairing_package',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['pairing', 'package_name']),
+        ]
+
+
 class TimePurchase(models.Model):
     """A child request to spend Stars for temporary access to a blocked app."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
