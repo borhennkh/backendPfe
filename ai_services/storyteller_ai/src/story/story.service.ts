@@ -92,6 +92,16 @@ Return this exact JSON structure:
     });
   }
 
+  /// Admin: list all classic stories across every child (metadata + content).
+  async getAllStories(limit = 50, offset = 0) {
+    return await this.storyRepo.find({
+      select: ['id', 'child_id', 'story_title', 'story_content', 'created_at'],
+      order: { created_at: 'DESC' },
+      take: limit,
+      skip: offset,
+    });
+  }
+
   async getStoryDetail(storyId: string) {
     const story = await this.storyRepo.findOne({
       where: { id: storyId },

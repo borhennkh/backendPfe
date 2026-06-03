@@ -587,4 +587,83 @@ export class OrchestratorService {
       order: { created_at: 'DESC' },
     });
   }
+
+  /// List a child's sessions as lightweight library entries. Selects metadata
+  /// only — never `beats_tree` (which carries base64 images for every branch)
+  /// so the list stays cheap to fetch. `status` defaults to 'completed'.
+  async listSessionsByChild(
+    childId: string,
+    status: string = 'completed',
+  ): Promise<Array<{
+    id: string;
+    title: string | null;
+    status: string;
+    current_beat: number;
+    created_at: Date;
+    completed_at: Date | null;
+  }>> {
+    const sessions = await this.sessionRepo.find({
+      where: { child_id: childId, status },
+      select: [
+        'id',
+        'status',
+        'current_beat',
+        'blueprint',
+        'created_at',
+        'completed_at',
+      ],
+      order: { created_at: 'DESC' },
+    });
+
+    return sessions.map(s => ({
+      id: s.id,
+      title: s.blueprint?.title ?? null,
+      status: s.status,
+      current_beat: s.current_beat,
+      created_at: s.created_at,
+      completed_at: s.completed_at ?? null,
+    }));
+  }
+
+  /// Admin: list all sessions across every child (metadata only). Optional
+  /// `status` filter; never selects `beats_tree`.
+  async listAllSessions(
+    status?: string,
+    limit: number = 50,
+    offset: number = 0,
+  ): Promise<Array<{
+    id: string;
+    child_id: string;
+    title: string | null;
+    status: string;
+    current_beat: number;
+    created_at: Date;
+    completed_at: Date | null;
+  }>> {
+    const sessions = await this.sessionRepo.find({
+      where: status ? { status } : {},
+      select: [
+        'id',
+        'child_id',
+        'status',
+        'current_beat',
+        'blueprint',
+        'created_at',
+        'completed_at',
+      ],
+      order: { created_at: 'DESC' },
+      take: limit,
+      skip: offset,
+    });
+
+    return sessions.map(s => ({
+      id: s.id,
+      child_id: s.child_id,
+      title: s.blueprint?.title ?? null,
+      status: s.status,
+      current_beat: s.current_beat,
+      created_at: s.created_at,
+      completed_at: s.completed_at ?? null,
+    }));
+  }
 }

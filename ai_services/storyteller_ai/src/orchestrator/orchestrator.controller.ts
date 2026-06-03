@@ -1,10 +1,11 @@
-import { Controller, Post, Get, Body, Param, ParseIntPipe, Logger } from '@nestjs/common';
+import { Controller, Post, Get, Body, Param, Query, ParseIntPipe, Logger } from '@nestjs/common';
 import { OrchestratorService } from './orchestrator.service';
 
 /**
  * Session lifecycle API
  *
  * POST   /sessions                               — parent creates session (returns immediately, generation in background)
+ * GET    /sessions/by-child/:childId             — list a child's sessions (library); ?status=completed by default
  * GET    /sessions/:id                           — poll status (generating | ready | in_progress | completed | error)
  * GET    /sessions/:id/beats/:beatNumber         — get one beat (narrative + image + choice state)
  * POST   /sessions/:id/beats/:beatNumber/choice  — child submits a choice (requires choice_index + choice)
@@ -54,6 +55,27 @@ export class OrchestratorController {
         completed_at: session.completed_at ?? null,
       },
     };
+  }
+
+  @Get('all')
+  async listAll(
+    @Query('status') status?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.orchestratorService.listAllSessions(
+      status,
+      limit ? Number(limit) : 50,
+      offset ? Number(offset) : 0,
+    );
+  }
+
+  @Get('by-child/:childId')
+  async listByChild(
+    @Param('childId') childId: string,
+    @Query('status') status?: string,
+  ) {
+    return this.orchestratorService.listSessionsByChild(childId, status ?? 'completed');
   }
 
   @Get(':id')
