@@ -6,8 +6,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // Route through the API gateway (HTTPS), which forwards /admin/* to the
+      // core service. secure:false accepts the gateway's self-signed dev cert.
       '/admin': {
-        target: 'http://localhost:3000',
+        target: 'https://localhost',
         changeOrigin: true,
         secure: false,
       }

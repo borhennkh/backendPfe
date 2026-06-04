@@ -1,4 +1,22 @@
 services:
+  # ── API Gateway ──────────────────────────────────────────────────────────
+  # Single entry point for all clients. Routes by URL prefix to the backend
+  # microservices and centralizes CORS. See ./gateway/default.conf.
+  gateway:
+    build: ./gateway
+    container_name: api-gateway
+    restart: unless-stopped
+    depends_on:
+      - core-service
+      - storyteller-ai
+      - monitoring-service
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./gateway/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./gateway/proxy_common.conf:/etc/nginx/snippets/proxy_common.conf:ro
+
   postgres:
     image: postgres:15
     container_name: kids-postgres
@@ -63,8 +81,10 @@ services:
       KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-}
       # Bonding module talks to the gamification service over HTTP.
       GAMIFICATION_SERVICE_URL: http://monitoring-service:8001
-    ports:
-      - "3000:3000"
+    # Reachable only on the internal Docker network, via the gateway. Not
+    # published to the host — the gateway (:443) is the single entry point.
+    expose:
+      - "3000"
     # Admin module manages other containers (start/stop/logs) via the Docker socket.
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -89,8 +109,9 @@ services:
     environment:
       GROQ_API_KEY: ${GROQ_API_KEY}
       HF_API_URL: ${HF_API_URL}
-    ports:
-      - "8000:8000"
+    # Internal-only: reached by storyteller-ai over the Docker network.
+    expose:
+      - "8000"
     volumes:
       - ./ai_services/storyteller_langgraph/app:/app/app
       - ./ai_services/storyteller_ai/assets:/app/assets:ro
@@ -114,8 +135,9 @@ services:
       HF_API_KEY: ${HF_API_KEY}
       HF_API_URL: ${HF_API_URL}
       LANGGRAPH_URL: http://storyteller-langgraph:8000
-    ports:
-      - "3001:3001"
+    # Internal-only: reached through the gateway (/api/storyteller/).
+    expose:
+      - "3001"
     volumes:
       - ./ai_services/storyteller_ai/assets:/app/assets
 
@@ -136,8 +158,9 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
       GROQ_BASE_URL: ${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
-    ports:
-      - "8001:8001"
+    # Internal-only: reached through the gateway (/api/monitoring/).
+    expose:
+      - "8001"
     volumes:
       - monitoring_db:/app/db_data
 
