@@ -605,8 +605,8 @@ class LedgerSource(models.TextChoices):
 
 # Spec section 2 — never enforced before the ledger existed. None = uncapped.
 WEEKLY_CAPS = {
-    Currency.STARS: 50,
-    Currency.GEMS: 30,
+    Currency.STARS: 200,
+    Currency.GEMS: 100,
     Currency.BOND_TOKENS: None,  # vault progress is uncapped by design
 }
 
